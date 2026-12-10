@@ -28,7 +28,7 @@ const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 let mainWindow = null;
 let overlayWindow = null;
 let backendProcess = null;
-let activeModel = "myanmar_asr";
+let activeModel = "raj_0_6b";
 let activeShortcut = "CommandOrControl+Shift+Space";
 let switchGeneration = 0;
 const historyDb = new HistoryDatabase(DB_PATH);
@@ -37,7 +37,7 @@ let currentState = {
   ready: false,
   status: "loading",
   model: activeModel,
-  message: "freococo/myanmar_asr ကို ပြင်ဆင်နေပါတယ်…",
+  message: "Raj 0.6B (မြန်မာ + English) ကို ပြင်ဆင်နေပါတယ်…",
 };
 
 function broadcastStatus(nextState) {

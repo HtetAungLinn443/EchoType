@@ -30,3 +30,22 @@
   background: rgba(148, 163, 184, 0.25);
   border-radius: 9999px;
 }
+
+@keyframes voice-sonar {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-voice-sonar {
+  animation: voice-sonar 1.5s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.animate-voice-sonar-delay {
+  animation: voice-sonar 1.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.7s infinite;
+}

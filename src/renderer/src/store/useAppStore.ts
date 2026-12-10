@@ -14,6 +14,7 @@ export interface ToastMessage {
 interface AppState {
   modelStatus: AsrStatus;
   selectedModel: string;
+  selectedMicId: string;
   realtimeLive: boolean;
   shortcut: string;
   capturingShortcut: boolean;
@@ -31,6 +32,7 @@ interface AppState {
 
   setModelStatus: (status: AsrStatus) => void;
   setSelectedModel: (model: string) => void;
+  setSelectedMicId: (micId: string) => void;
   setRealtimeLive: (enabled: boolean) => void;
   setShortcut: (shortcut: string) => void;
   setCapturingShortcut: (capturing: boolean) => void;
@@ -53,10 +55,11 @@ export const useAppStore = create<AppState>((set) => ({
   modelStatus: {
     ready: false,
     status: "loading",
-    model: "myanmar_asr",
-    message: "freococo/myanmar_asr ကို ပြင်ဆင်နေပါတယ်…",
+    model: "raj_0_6b",
+    message: "Raj 0.6B (မြန်မာ + English) ကို ပြင်ဆင်နေပါတယ်…",
   },
-  selectedModel: "myanmar_asr",
+  selectedModel: "raj_0_6b",
+  selectedMicId: localStorage.getItem("echotype_mic_id") || "default",
   realtimeLive: true,
   shortcut: "CommandOrControl+Shift+Space",
   capturingShortcut: false,
@@ -78,6 +81,10 @@ export const useAppStore = create<AppState>((set) => ({
       selectedModel: modelStatus.model || s.selectedModel,
     })),
   setSelectedModel: (selectedModel) => set({ selectedModel }),
+  setSelectedMicId: (selectedMicId) => {
+    localStorage.setItem("echotype_mic_id", selectedMicId);
+    set({ selectedMicId });
+  },
   setRealtimeLive: (realtimeLive) => set({ realtimeLive }),
   setShortcut: (shortcut) => set({ shortcut }),
   setCapturingShortcut: (capturingShortcut) => set({ capturingShortcut }),

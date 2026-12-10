@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { FiArrowRight, FiMic, FiSquare, FiUploadCloud } from "react-icons/fi";
+import { FiArrowRight, FiMic, FiRefreshCw, FiSquare, FiUploadCloud } from "react-icons/fi";
 import { useAppStore } from "../store/useAppStore";
 import {
   MAX_AUDIO_BYTES,
@@ -13,14 +13,16 @@ import {
 } from "../utils/audio";
 import { ShortcutCard } from "./ShortcutCard";
 
-const WAVE_WEIGHTS = [0.45, 0.78, 1, 0.92, 1, 0.75, 0.45];
+const WAVE_WEIGHTS = [0.35, 0.58, 0.82, 0.96, 1, 0.92, 1, 0.94, 0.78, 0.54, 0.35];
 
 export function RecordPanel() {
   const queryClient = useQueryClient();
   const [dragOver, setDragOver] = useState(false);
+  const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
 
   const modelStatus = useAppStore((s) => s.modelStatus);
   const selectedModel = useAppStore((s) => s.selectedModel);
+  const selectedMicId = useAppStore((s) => s.selectedMicId);
   const realtimeLive = useAppStore((s) => s.realtimeLive);
   const recording = useAppStore((s) => s.recording);
   const busy = useAppStore((s) => s.busy);
@@ -30,6 +32,7 @@ export function RecordPanel() {
   const feedback = useAppStore((s) => s.feedback);
 
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
+  const setSelectedMicId = useAppStore((s) => s.setSelectedMicId);
   const setRealtimeLive = useAppStore((s) => s.setRealtimeLive);
   const setRecording = useAppStore((s) => s.setRecording);
   const setBusy = useAppStore((s) => s.setBusy);
@@ -225,11 +228,38 @@ export function RecordPanel() {
     }
   };
 
+  const loadMicDevices = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter((d) => d.kind === "audioinput");
+      setMicDevices(inputs);
+    } catch {
+      // Ignore device enumeration errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMicDevices();
+    navigator.mediaDevices?.addEventListener("devicechange", loadMicDevices);
+    return () => {
+      navigator.mediaDevices?.removeEventListener("devicechange", loadMicDevices);
+    };
+  }, [loadMicDevices]);
+
   const startRecording = async () => {
     const state = useAppStore.getState();
     if (state.recording || state.busy) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const micId = state.selectedMicId;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: micId && micId !== "default" ? { deviceId: { exact: micId } } : true,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      void loadMicDevices();
       mediaStreamRef.current = stream;
       const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) =>
         MediaRecorder.isTypeSupported(t)
@@ -322,7 +352,7 @@ export function RecordPanel() {
           text: latestLiveTextRef.current,
           level,
         });
-      }, 110);
+      }, 65);
     } catch {
       pushOverlay({ visible: false });
       setFeedback("မိုက်ခရိုဖုန်း အသုံးပြုခွင့်မရပါ။ Permission စစ်ဆေးပါ။", true);
@@ -394,6 +424,40 @@ export function RecordPanel() {
         </select>
       </div>
 
+      {/* Microphone Select */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between">
+          <label htmlFor="mic-select" className="text-xs font-semibold text-slate-400">
+            Microphone
+          </label>
+          <button
+            type="button"
+            onClick={() => void loadMicDevices()}
+            title="Refresh microphones"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+          >
+            <FiRefreshCw className="h-3 w-3" />
+            Refresh
+          </button>
+        </div>
+        <select
+          id="mic-select"
+          value={selectedMicId}
+          disabled={recording}
+          onChange={(e) => setSelectedMicId(e.target.value)}
+          className="w-full cursor-pointer rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <option value="default">System Default Microphone</option>
+          {micDevices
+            .filter((d) => d.deviceId && d.deviceId !== "default")
+            .map((device, index) => (
+              <option key={device.deviceId} value={device.deviceId}>
+                {device.label || `Microphone ${index + 1}`}
+              </option>
+            ))}
+        </select>
+      </div>
+
       {/* Realtime Live Toggle */}
       <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 select-none">
         <div className="flex flex-col">
@@ -420,8 +484,8 @@ export function RecordPanel() {
       {/* Record Zone */}
       <div
         className={`flex flex-col items-center gap-2 rounded-2xl border px-4 py-5 text-center transition-all ${recording
-            ? "border-rose-500/70 bg-rose-500/10 ring-2 ring-rose-500/20"
-            : "border-slate-800 bg-slate-950/50"
+          ? "border-rose-500/70 bg-rose-500/10 ring-2 ring-rose-500/20"
+          : "border-slate-800 bg-slate-950/50"
           }`}
       >
         <div className="flex min-h-[68px] items-center justify-center">
@@ -435,17 +499,30 @@ export function RecordPanel() {
               <FiMic className="h-6 w-6" />
             </button>
           ) : (
-            <div className="flex h-12 items-center gap-1.5" aria-hidden="true">
-              {WAVE_WEIGHTS.map((w, idx) => {
-                const h = Math.max(8, Math.min(46, Math.round(10 + audioLevel * 36 * w)));
-                return (
-                  <span
-                    key={idx}
-                    style={{ height: `${h}px` }}
-                    className="w-1.5 rounded-full bg-gradient-to-b from-rose-400 to-rose-500 transition-all duration-75"
-                  />
-                );
-              })}
+            <div className="flex items-center gap-4" aria-hidden="true">
+              <div className="relative flex h-12 w-12 items-center justify-center">
+                <span className="animate-voice-sonar absolute inset-0 rounded-full border-2 border-rose-400/70" />
+                <span className="animate-voice-sonar-delay absolute inset-0 rounded-full border-2 border-rose-400/50" />
+                <div
+                  style={{ transform: `scale(${1 + audioLevel * 0.16})` }}
+                  className="relative z-10 grid h-11 w-11 place-items-center rounded-full bg-gradient-to-br from-rose-500 to-pink-500 text-white shadow-[0_0_20px_rgba(244,63,94,0.6)] transition-transform duration-75"
+                >
+                  <FiMic className="h-5 w-5" />
+                </div>
+              </div>
+              <div className="flex h-12 items-center gap-1">
+                {WAVE_WEIGHTS.map((w, idx) => {
+                  const jitter = 0.8 + ((idx * 17) % 5) * 0.08;
+                  const h = Math.max(8, Math.min(46, Math.round(8 + audioLevel * 38 * w * jitter)));
+                  return (
+                    <span
+                      key={idx}
+                      style={{ height: `${h}px` }}
+                      className="w-1.5 rounded-full bg-gradient-to-t from-rose-500 via-pink-400 to-sky-300 shadow-[0_0_8px_rgba(244,63,94,0.45)] transition-all duration-75"
+                    />
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -493,8 +570,8 @@ export function RecordPanel() {
           if (file) selectFile(file, "Dropped file");
         }}
         className={`flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed p-3.5 transition ${dragOver
-            ? "border-sky-400 bg-sky-500/10"
-            : "border-slate-700/80 bg-slate-950/40 hover:border-sky-400/60 hover:bg-sky-500/5"
+          ? "border-sky-400 bg-sky-500/10"
+          : "border-slate-700/80 bg-slate-950/40 hover:border-sky-400/60 hover:bg-sky-500/5"
           }`}
       >
         <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-700/80 bg-slate-900 text-sky-400">
@@ -540,8 +617,8 @@ export function RecordPanel() {
           role="status"
           aria-live="polite"
           className={`rounded-xl border px-3.5 py-2.5 text-xs ${feedback.isError
-              ? "border-rose-500/40 bg-rose-500/15 text-rose-100"
-              : "border-sky-400/35 bg-sky-500/15 text-sky-100"
+            ? "border-rose-500/40 bg-rose-500/15 text-rose-100"
+            : "border-sky-400/35 bg-sky-500/15 text-sky-100"
             }`}
         >
           {feedback.text}
