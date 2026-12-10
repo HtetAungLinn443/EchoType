@@ -964,6 +964,37 @@ textarea:focus {
   color: #ffe4e6;
 }
 
+/* Footer */
+.app-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.app-footer strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.app-footer a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.app-footer a:hover {
+  text-decoration: underline;
+}
+
+.footer-sep {
+  opacity: 0.45;
+}
+
 @media (max-width: 880px) {
   .workspace {
     grid-template-columns: 1fr;

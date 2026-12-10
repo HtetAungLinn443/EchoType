@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>မြန်မာ Voice to Text — Multi-Model Offline ASR</title>
+  <title>EchoType - Offline Multi-Model Voice to Text</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -21,8 +21,8 @@
           <span></span><span></span><span></span><span></span>
         </div>
         <div>
-          <h1>မြန်မာ Voice to Text</h1>
-          <p class="subtitle">Offline Multi-Model ASR · Floating Dictation Overlay</p>
+          <h1>EchoType</h1>
+          <p class="subtitle">Offline Myanmar & Multilingual Voice to Text · Floating Dictation</p>
         </div>
       </div>
       <div id="model-status" class="status-pill is-loading" role="status" aria-live="polite">
@@ -46,8 +46,11 @@
           <div class="field-group">
             <label for="model-select">ASR Model</label>
             <select id="model-select" class="select-input">
-              <option value="myanmar_asr">freococo/myanmar_asr (မြန်မာသီးသန့် · မြန်)</option>
+              <option value="myanmar_asr">freococo/myanmar_asr (မြန်မာသီးသန့် · မြန် · ~95 MB)</option>
               <option value="raj_0_6b">aungzaythant/Raj-0.6B (မြန်မာ + English · GGUF)</option>
+              <option value="whisper_small">Whisper Small (English + Myanmar · မြန် · ~480 MB)</option>
+              <option value="whisper_medium">Whisper Medium (Multilingual · တိကျ · ~1.5 GB)</option>
+              <option value="whisper_large_v3_turbo">Whisper Large-v3 Turbo (Best Multilingual · ~1.6 GB)</option>
             </select>
           </div>
 
@@ -207,6 +210,14 @@
         <p class="history-empty">မှတ်တမ်းမရှိသေးပါ။ စာသားပြောင်းပြီးပါက SQLite ထဲမှာ အလိုအလျောက် သိမ်းပေးပါမယ်။</p>
       </div>
     </section>
+
+    <footer class="app-footer">
+      <span>Developed by <strong>Philo Tech</strong></span>
+      <span class="footer-sep">·</span>
+      <span>Developer: <strong>Htet Aung Linn</strong></span>
+      <span class="footer-sep">·</span>
+      <a href="https://htetaunglinn.com" target="_blank" rel="noopener noreferrer">htetaunglinn.com</a>
+    </footer>
   </main>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

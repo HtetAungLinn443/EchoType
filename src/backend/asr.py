@@ -145,3 +145,44 @@ class MyanmarASRService:
         )
         return cleaned, duration_sec
 
+
+WHISPER_MODEL_MAP = {
+    "whisper_small": "small",
+    "whisper_medium": "medium",
+    "whisper_large_v3_turbo": "large-v3-turbo",
+}
+
+
+class FasterWhisperASRService:
+    """Local inference wrapper around faster-whisper (CTranslate2)."""
+
+    def __init__(self, model_id: str, cache_dir: Path, device: str | None = None) -> None:
+        from faster_whisper import WhisperModel
+
+        whisper_size = WHISPER_MODEL_MAP.get(model_id, "small")
+        requested_device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = requested_device if (requested_device == "cpu" or torch.cuda.is_available()) else "cpu"
+        compute_type = "float16" if self.device == "cuda" else "int8"
+
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        self.model = WhisperModel(
+            whisper_size,
+            device=self.device,
+            compute_type=compute_type,
+            download_root=str(cache_dir),
+        )
+
+    def transcribe_bytes(self, audio_bytes: bytes, filename: str = "audio.wav") -> tuple[str, float]:
+        wav = _decode_audio_bytes(audio_bytes, filename=filename)
+        duration_sec = round(len(wav) / TARGET_SAMPLE_RATE, 2)
+        if len(wav) < MIN_AUDIO_SAMPLES:
+            return "", duration_sec
+
+        segments, _info = self.model.transcribe(
+            wav,
+            beam_size=5,
+            vad_filter=True,
+        )
+        text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
+        return text, duration_sec
+

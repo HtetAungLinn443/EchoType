@@ -1,8 +1,10 @@
 {
-  "name": "myanmar-asr-desktop",
+  "name": "echotype",
   "version": "1.0.0",
   "private": true,
-  "description": "Offline Myanmar Voice-to-Text Electron Desktop App powered by freococo/myanmar_asr with SQLite history",
+  "description": "EchoType - Offline Myanmar & Multilingual Voice-to-Text Desktop App by Philo Tech",
+  "author": "Htet Aung Linn (Philo Tech)",
+  "homepage": "https://htetaunglinn.com",
   "main": "src/electron/main.cjs",
   "scripts": {
     "start": "electron .",
@@ -13,8 +15,9 @@
     "dist:all": "electron-builder -mwl"
   },
   "build": {
-    "appId": "com.myanmar.asr.desktop",
-    "productName": "Myanmar Voice to Text",
+    "appId": "com.philotech.echotype",
+    "productName": "EchoType",
+    "copyright": "Copyright © 2026 Philo Tech · Htet Aung Linn",
     "directories": {
       "output": "dist"
     },
@@ -41,18 +44,18 @@
           "arch": [
             "x64"
           ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
         }
-      ]
+      ],
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "EchoType",
+      "deleteAppDataOnUninstall": false
     },
     "mac": {
       "category": "public.app-category.productivity",

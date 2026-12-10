@@ -308,7 +308,14 @@ async function refreshHistory() {
 
     const meta = document.createElement("div");
     meta.className = "history-item-meta";
-    const modelLabel = item.model_name === "raj_0_6b" ? "Raj-0.6B" : "myanmar_asr";
+    const modelNames = {
+      myanmar_asr: "myanmar_asr",
+      raj_0_6b: "Raj-0.6B",
+      whisper_small: "Whisper Small",
+      whisper_medium: "Whisper Medium",
+      whisper_large_v3_turbo: "Whisper Turbo",
+    };
+    const modelLabel = modelNames[item.model_name] || item.model_name || "myanmar_asr";
 
     const modelPill = document.createElement("span");
     modelPill.className = "meta-pill";
@@ -833,7 +840,7 @@ downloadBtn.addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "myanmar-transcript.txt";
+  link.download = "echotype-transcript.txt";
   link.click();
   URL.revokeObjectURL(url);
 });

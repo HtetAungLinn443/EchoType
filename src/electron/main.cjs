@@ -3,7 +3,7 @@ const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
 const { Readable } = require("node:stream");
 const { spawn, execFile } = require("node:child_process");
-const { app, BrowserWindow, ipcMain, globalShortcut, clipboard, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, globalShortcut, clipboard, screen, shell } = require("electron");
 const { HistoryDatabase } = require("./db.cjs");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
@@ -192,8 +192,21 @@ async function ensureRajModel(gen) {
   return { modelPath, mmprojPath };
 }
 
+const MODEL_LABELS = {
+  myanmar_asr: "freococo/myanmar_asr",
+  raj_0_6b: "Raj 0.6B",
+  whisper_small: "Whisper Small",
+  whisper_medium: "Whisper Medium",
+  whisper_large_v3_turbo: "Whisper Large-v3 Turbo",
+};
+
+function getModelLabel(modelId) {
+  return MODEL_LABELS[modelId] || modelId;
+}
+
 async function pollPythonBackendHealth(gen) {
   if (gen !== switchGeneration || !backendProcess) return;
+  const label = getModelLabel(activeModel);
   try {
     const res = await fetch(`${SERVER_URL}/api/health`);
     const data = await res.json();
@@ -202,7 +215,7 @@ async function pollPythonBackendHealth(gen) {
       broadcastStatus({
         ready: true,
         status: "ready",
-        message: `အဆင်သင့်ဖြစ်ပါပြီ (freococo/myanmar_asr · ${(data.device || "cpu").toUpperCase()})`,
+        message: `အဆင်သင့်ဖြစ်ပါပြီ (${label} · ${(data.device || "cpu").toUpperCase()})`,
       });
       return;
     }
@@ -217,7 +230,7 @@ async function pollPythonBackendHealth(gen) {
     broadcastStatus({
       ready: false,
       status: "loading",
-      message: "freococo/myanmar_asr ကို ဒေါင်းလုဒ်/ဖွင့်နေပါတယ်…",
+      message: `${label} ကို ဒေါင်းလုဒ်/ဖွင့်နေပါတယ်…`,
     });
   } catch {
     if (gen !== switchGeneration) return;
@@ -250,21 +263,18 @@ async function waitForLlamaHealth(gen, timeoutMs = 120000) {
 
 async function startModel(modelId) {
   const gen = ++switchGeneration;
-  activeModel = modelId === "raj_0_6b" ? "raj_0_6b" : "myanmar_asr";
+  activeModel = MODEL_LABELS[modelId] ? modelId : "myanmar_asr";
 
   broadcastStatus({
     ready: false,
     status: "loading",
-    message:
-      activeModel === "raj_0_6b"
-        ? "Raj 0.6B ကို ပြင်ဆင်နေပါတယ်…"
-        : "freococo/myanmar_asr ကို ပြင်ဆင်နေပါတယ်…",
+    message: `${getModelLabel(activeModel)} ကို ပြင်ဆင်နေပါတယ်…`,
   });
 
   await stopBackend();
   if (gen !== switchGeneration) return;
 
-  if (activeModel === "myanmar_asr") {
+  if (activeModel !== "raj_0_6b") {
     const pythonExe = resolvePythonExecutable();
     const proc = spawn(
       pythonExe,
@@ -273,8 +283,12 @@ async function startModel(modelId) {
         cwd: BACKEND_CWD,
         env: {
           ...process.env,
+          ASR_MODEL_ID: activeModel,
           ...(app.isPackaged
-            ? { MYANMAR_ASR_MODEL_DIR: path.join(app.getPath("userData"), "models", "myanmar_asr") }
+            ? {
+              MYANMAR_ASR_MODEL_DIR: path.join(app.getPath("userData"), "models", "myanmar_asr"),
+              WHISPER_MODEL_DIR: path.join(app.getPath("userData"), "models", "whisper"),
+            }
             : {}),
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -404,7 +418,7 @@ ipcMain.handle("asr:transcribe", async (_event, payload) => {
 
   let text = "";
 
-  if (activeModel === "myanmar_asr") {
+  if (activeModel !== "raj_0_6b") {
     const form = new FormData();
     form.append("file", new Blob([audioBuffer], { type: "audio/wav" }), "audio.wav");
     const response = await fetch(`${SERVER_URL}/api/transcribe`, {
@@ -608,7 +622,7 @@ function createWindow() {
     minWidth: 420,
     minHeight: 620,
     backgroundColor: "#0b1120",
-    title: "မြန်မာ Voice to Text — Multi-Model Offline ASR",
+    title: "EchoType — Offline Multi-Model Voice to Text",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -628,6 +642,13 @@ function createWindow() {
       overlayWindow.destroy();
       overlayWindow = null;
     }
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
   });
 
   mainWindow.loadFile(path.join(PROJECT_ROOT, "src", "renderer", "index.html"));
