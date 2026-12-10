@@ -1,0 +1,6 @@
+node_modules/
+models/
+runtime/
+data/
+dist/
+.DS_Store

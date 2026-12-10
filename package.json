@@ -1,0 +1,16 @@
+{
+  "name": "myanmar-asr-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline Myanmar Voice-to-Text Electron Desktop App powered by freococo/myanmar_asr with SQLite history",
+  "main": "src/electron/main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "sql.js": "^1.14.1"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

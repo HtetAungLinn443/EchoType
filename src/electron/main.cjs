@@ -1,0 +1,642 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const { pipeline } = require("node:stream/promises");
+const { Readable } = require("node:stream");
+const { spawn, execFile } = require("node:child_process");
+const { app, BrowserWindow, ipcMain, globalShortcut, clipboard, screen } = require("electron");
+const { HistoryDatabase } = require("./db.cjs");
+
+const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
+const RUNTIME_DIR = path.join(PROJECT_ROOT, "runtime", "llama-cpp");
+const RAJ_MODEL_DIR = path.join(PROJECT_ROOT, "models", "raj-0.6b");
+const DB_PATH = app.isPackaged
+  ? path.join(app.getPath("userData"), "history.sqlite")
+  : path.join(PROJECT_ROOT, "data", "history.sqlite");
+
+const LLAMA_ZIP_URL =
+  "https://github.com/ggml-org/llama.cpp/releases/download/b13141/llama-b13141-bin-win-cpu-x64.zip";
+const RAJ_GGUF_BASE = "https://huggingface.co/aungzaythant/Raj-0.6B/resolve/main/gguf";
+const SERVER_HOST = "127.0.0.1";
+const SERVER_PORT = 8081;
+const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
+
+let mainWindow = null;
+let overlayWindow = null;
+let backendProcess = null;
+let activeModel = "myanmar_asr";
+let activeShortcut = "CommandOrControl+Shift+Space";
+let switchGeneration = 0;
+const historyDb = new HistoryDatabase(DB_PATH);
+
+let currentState = {
+  ready: false,
+  status: "loading",
+  model: activeModel,
+  message: "freococo/myanmar_asr ကို ပြင်ဆင်နေပါတယ်…",
+};
+
+function broadcastStatus(nextState) {
+  currentState = { ...currentState, model: activeModel, ...nextState };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("asr:status", currentState);
+  }
+}
+
+function resolvePythonExecutable() {
+  const candidates = [
+    path.join(PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
+    path.join(PROJECT_ROOT, ".venv", "bin", "python"),
+    process.env.USERPROFILE
+      ? path.join(process.env.USERPROFILE, "AppData", "Local", "Programs", "Python", "Python313", "python.exe")
+      : null,
+    process.env.USERPROFILE
+      ? path.join(process.env.USERPROFILE, "AppData", "Local", "Programs", "Python", "Python312", "python.exe")
+      : null,
+    process.env.USERPROFILE
+      ? path.join(process.env.USERPROFILE, "AppData", "Local", "Programs", "Python", "Python311", "python.exe")
+      : null,
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return "python";
+}
+
+function stopBackend() {
+  return new Promise((resolve) => {
+    if (!backendProcess || !backendProcess.pid) {
+      backendProcess = null;
+      resolve();
+      return;
+    }
+    const pid = backendProcess.pid;
+    backendProcess = null;
+
+    if (process.platform === "win32") {
+      execFile("taskkill", ["/pid", String(pid), "/T", "/F"], () => {
+        setTimeout(resolve, 350);
+      });
+    } else {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        // Already exited.
+      }
+      setTimeout(resolve, 350);
+    }
+  });
+}
+
+async function downloadFile(url, destPath, label, gen) {
+  await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+  const tmpPath = `${destPath}.tmp`;
+  const response = await fetch(url, { redirect: "follow" });
+  if (!response.ok || !response.body) {
+    throw new Error(`Download failed (${response.status}): ${url}`);
+  }
+
+  const totalBytes = Number(response.headers.get("content-length") || 0);
+  let downloaded = 0;
+  let lastPercent = -1;
+
+  const reader = Readable.fromWeb(response.body);
+  reader.on("data", (chunk) => {
+    if (gen !== switchGeneration) return;
+    downloaded += chunk.length;
+    if (totalBytes > 0) {
+      const percent = Math.floor((downloaded / totalBytes) * 100);
+      if (percent !== lastPercent && percent % 5 === 0) {
+        lastPercent = percent;
+        const mb = (downloaded / (1024 * 1024)).toFixed(1);
+        const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+        broadcastStatus({
+          ready: false,
+          status: "loading",
+          message: `${label} ဒေါင်းလုဒ်ဆွဲနေပါတယ် (${percent}% · ${mb}/${totalMb} MB)`,
+        });
+      }
+    }
+  });
+
+  await pipeline(reader, fs.createWriteStream(tmpPath));
+  await fs.promises.rename(tmpPath, destPath);
+}
+
+function findFileRecursive(dir, filename) {
+  if (!fs.existsSync(dir)) return null;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && entry.name.toLowerCase() === filename.toLowerCase()) {
+      return full;
+    }
+    if (entry.isDirectory()) {
+      const found = findFileRecursive(full, filename);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+async function ensureLlamaServer(gen) {
+  const existing = findFileRecursive(RUNTIME_DIR, "llama-server.exe");
+  if (existing) return existing;
+
+  const zipPath = path.join(PROJECT_ROOT, "runtime", "llama-cpp.zip");
+  await downloadFile(LLAMA_ZIP_URL, zipPath, "llama.cpp Runtime", gen);
+  if (gen !== switchGeneration) return null;
+
+  broadcastStatus({
+    ready: false,
+    status: "loading",
+    message: "llama.cpp Runtime ကို ဖြည်နေပါတယ်…",
+  });
+
+  await fs.promises.mkdir(RUNTIME_DIR, { recursive: true });
+  await new Promise((resolve, reject) => {
+    execFile(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${RUNTIME_DIR.replace(/'/g, "''")}' -Force`,
+      ],
+      (err) => (err ? reject(err) : resolve())
+    );
+  });
+
+  await fs.promises.rm(zipPath, { force: true });
+  const serverExe = findFileRecursive(RUNTIME_DIR, "llama-server.exe");
+  if (!serverExe) {
+    throw new Error("llama-server.exe not found after extracting runtime.");
+  }
+  return serverExe;
+}
+
+async function ensureRajModel(gen) {
+  const modelPath = path.join(RAJ_MODEL_DIR, "Raj-0.6B-Q8_0.gguf");
+  const mmprojPath = path.join(RAJ_MODEL_DIR, "mmproj-Raj-0.6B-Q8_0.gguf");
+
+  if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size === 0) {
+    await downloadFile(`${RAJ_GGUF_BASE}/Raj-0.6B-Q8_0.gguf`, modelPath, "Raj-0.6B Model", gen);
+  }
+  if (gen !== switchGeneration) return null;
+  if (!fs.existsSync(mmprojPath) || fs.statSync(mmprojPath).size === 0) {
+    await downloadFile(`${RAJ_GGUF_BASE}/mmproj-Raj-0.6B-Q8_0.gguf`, mmprojPath, "Raj-0.6B Audio Encoder", gen);
+  }
+  return { modelPath, mmprojPath };
+}
+
+async function pollPythonBackendHealth(gen) {
+  if (gen !== switchGeneration || !backendProcess) return;
+  try {
+    const res = await fetch(`${SERVER_URL}/api/health`);
+    const data = await res.json();
+    if (gen !== switchGeneration) return;
+    if (data.model_ready) {
+      broadcastStatus({
+        ready: true,
+        status: "ready",
+        message: `အဆင်သင့်ဖြစ်ပါပြီ (freococo/myanmar_asr · ${(data.device || "cpu").toUpperCase()})`,
+      });
+      return;
+    }
+    if (data.status === "error") {
+      broadcastStatus({
+        ready: false,
+        status: "error",
+        message: `Model Error: ${data.detail || "Python dependencies ကို စစ်ဆေးပါ။"}`,
+      });
+      return;
+    }
+    broadcastStatus({
+      ready: false,
+      status: "loading",
+      message: "freococo/myanmar_asr ကို ဒေါင်းလုဒ်/ဖွင့်နေပါတယ်…",
+    });
+  } catch {
+    if (gen !== switchGeneration) return;
+    broadcastStatus({
+      ready: false,
+      status: "loading",
+      message: "Python Backend ချိတ်ဆက်နေပါတယ်…",
+    });
+  }
+  setTimeout(() => pollPythonBackendHealth(gen), 1500);
+}
+
+async function waitForLlamaHealth(gen, timeoutMs = 120000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (gen !== switchGeneration || !backendProcess) return false;
+    try {
+      const res = await fetch(`${SERVER_URL}/health`);
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (!data.status || data.status === "ok") return true;
+      }
+    } catch {
+      // Server still starting.
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  throw new Error("Timed out waiting for Raj 0.6B llama-server.");
+}
+
+async function startModel(modelId) {
+  const gen = ++switchGeneration;
+  activeModel = modelId === "raj_0_6b" ? "raj_0_6b" : "myanmar_asr";
+
+  broadcastStatus({
+    ready: false,
+    status: "loading",
+    message:
+      activeModel === "raj_0_6b"
+        ? "Raj 0.6B ကို ပြင်ဆင်နေပါတယ်…"
+        : "freococo/myanmar_asr ကို ပြင်ဆင်နေပါတယ်…",
+  });
+
+  await stopBackend();
+  if (gen !== switchGeneration) return;
+
+  if (activeModel === "myanmar_asr") {
+    const pythonExe = resolvePythonExecutable();
+    const proc = spawn(
+      pythonExe,
+      ["-m", "uvicorn", "src.backend.server:app", "--host", SERVER_HOST, "--port", String(SERVER_PORT)],
+      {
+        cwd: PROJECT_ROOT,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      }
+    );
+    backendProcess = proc;
+    proc.stdout.on("data", (chunk) => process.stdout.write(`[myanmar_asr] ${chunk}`));
+    proc.stderr.on("data", (chunk) => process.stderr.write(`[myanmar_asr] ${chunk}`));
+    proc.on("error", (err) => {
+      if (gen !== switchGeneration) return;
+      broadcastStatus({ ready: false, status: "error", message: `Python မဖွင့်နိုင်ပါ: ${err.message}` });
+      backendProcess = null;
+    });
+    proc.on("exit", (code) => {
+      if (gen !== switchGeneration) return;
+      if (!currentState.ready && code !== 0 && code !== null) {
+        broadcastStatus({
+          ready: false,
+          status: "error",
+          message: `Python Backend ရပ်သွားပါတယ် (code ${code})။`,
+        });
+      }
+      backendProcess = null;
+    });
+    pollPythonBackendHealth(gen);
+    return;
+  }
+
+  try {
+    const serverExe = await ensureLlamaServer(gen);
+    if (!serverExe || gen !== switchGeneration) return;
+    const rajFiles = await ensureRajModel(gen);
+    if (!rajFiles || gen !== switchGeneration) return;
+
+    broadcastStatus({
+      ready: false,
+      status: "loading",
+      message: "Raj 0.6B Model ကို ဖွင့်နေပါတယ်…",
+    });
+
+    const proc = spawn(
+      serverExe,
+      [
+        "-m",
+        rajFiles.modelPath,
+        "--mmproj",
+        rajFiles.mmprojPath,
+        "--host",
+        SERVER_HOST,
+        "--port",
+        String(SERVER_PORT),
+        "-c",
+        "4096",
+        "-ngl",
+        "99",
+      ],
+      {
+        cwd: path.dirname(serverExe),
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      }
+    );
+    backendProcess = proc;
+    proc.stdout.on("data", (chunk) => process.stdout.write(`[raj_0_6b] ${chunk}`));
+    proc.stderr.on("data", (chunk) => process.stderr.write(`[raj_0_6b] ${chunk}`));
+    proc.on("exit", () => {
+      if (backendProcess === proc) backendProcess = null;
+    });
+
+    const ok = await waitForLlamaHealth(gen);
+    if (ok && gen === switchGeneration) {
+      broadcastStatus({
+        ready: true,
+        status: "ready",
+        message: "အဆင်သင့်ဖြစ်ပါပြီ (Raj 0.6B · GGUF)",
+      });
+    }
+  } catch (err) {
+    if (gen === switchGeneration) {
+      broadcastStatus({
+        ready: false,
+        status: "error",
+        message: `Raj 0.6B Error: ${err.message}`,
+      });
+    }
+  }
+}
+
+function cleanRajOutput(rawText) {
+  if (!rawText) return "";
+  const marker = "<asr_text>";
+  const idx = rawText.indexOf(marker);
+  const text = idx !== -1 ? rawText.slice(idx + marker.length) : rawText;
+  return text.replace(/<\|.*?\|>/g, "").trim();
+}
+
+function normalizeMyanmarSpacing(text) {
+  if (!text) return "";
+  return String(text)
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(
+      /([\u1000-\u1049\u104C-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF])\s+(?=[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF])/g,
+      "$1"
+    );
+}
+
+ipcMain.handle("asr:get-status", () => currentState);
+
+ipcMain.handle("asr:switch-model", async (_event, modelId) => {
+  void startModel(modelId);
+  return currentState;
+});
+
+ipcMain.handle("asr:transcribe", async (_event, payload) => {
+  if (!currentState.ready) {
+    throw new Error("Model ကို ဖွင့်နေဆဲဖြစ်ပါတယ်။ ခဏစောင့်ပေးပါ။");
+  }
+
+  const wavArrayBuffer = payload?.wavBuffer || payload;
+  const sourceName = payload?.sourceName || "audio.wav";
+  const sourceType = payload?.sourceType || "file";
+  const durationSec = Number(payload?.durationSec || 0);
+  const saveHistory = payload?.saveHistory !== false;
+  const audioBuffer = Buffer.from(wavArrayBuffer);
+
+  let text = "";
+
+  if (activeModel === "myanmar_asr") {
+    const form = new FormData();
+    form.append("file", new Blob([audioBuffer], { type: "audio/wav" }), "audio.wav");
+    const response = await fetch(`${SERVER_URL}/api/transcribe`, {
+      method: "POST",
+      body: form,
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result?.detail || `Server error (${response.status})`);
+    }
+    text = (result?.text || "").trim();
+  } else {
+    const base64Audio = audioBuffer.toString("base64");
+    const response = await fetch(`${SERVER_URL}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "raj-0.6b",
+        temperature: 0,
+        max_tokens: 1024,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_audio",
+                input_audio: {
+                  data: base64Audio,
+                  format: "wav",
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result?.error?.message || `Server error (${response.status})`);
+    }
+    text = cleanRajOutput(result?.choices?.[0]?.message?.content || "");
+  }
+
+  text = normalizeMyanmarSpacing(text);
+
+  let savedEntry = null;
+  if (text && saveHistory) {
+    savedEntry = await historyDb.addEntry({
+      sourceName,
+      sourceType,
+      modelName: activeModel,
+      durationSec,
+      transcript: text,
+    });
+  }
+  return { text, entry: savedEntry };
+});
+
+ipcMain.handle("history:list", (_event, { limit, search } = {}) => historyDb.listEntries(limit, search));
+ipcMain.handle("history:update", (_event, { id, transcript }) => historyDb.updateEntry(id, transcript));
+ipcMain.handle("history:delete", (_event, id) => historyDb.deleteEntry(id));
+ipcMain.handle("history:clear", () => historyDb.clearEntries());
+
+function registerGlobalShortcut(accelerator) {
+  globalShortcut.unregisterAll();
+  const target = String(accelerator || "CommandOrControl+Shift+Space").trim();
+  let ok = false;
+  try {
+    ok = globalShortcut.register(target, () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("dictation:toggle");
+      }
+    });
+  } catch {
+    ok = false;
+  }
+
+  if (ok) {
+    activeShortcut = target;
+    void historyDb.setSetting("global_shortcut", activeShortcut);
+  } else if (activeShortcut && activeShortcut !== target) {
+    try {
+      globalShortcut.register(activeShortcut, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("dictation:toggle");
+        }
+      });
+    } catch {
+      // Ignore fallback error.
+    }
+  }
+  return { ok, shortcut: activeShortcut };
+}
+
+ipcMain.handle("dictation:get-shortcut", () => ({ shortcut: activeShortcut }));
+
+ipcMain.handle("dictation:pause-shortcut", () => {
+  globalShortcut.unregisterAll();
+  return { ok: true };
+});
+
+ipcMain.handle("dictation:set-shortcut", (_event, accelerator) => registerGlobalShortcut(accelerator));
+
+function positionOverlayWindow() {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  const cursorPoint = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursorPoint);
+  const { x, y, width, height } = display.workArea;
+  const [winW, winH] = overlayWindow.getSize();
+  const targetX = Math.round(x + (width - winW) / 2);
+  const targetY = Math.round(y + height - winH - 28);
+  overlayWindow.setPosition(targetX, targetY, false);
+}
+
+function createOverlayWindow() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
+  overlayWindow = new BrowserWindow({
+    width: 400,
+    height: 96,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    focusable: false,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  overlayWindow.setAlwaysOnTop(true, "screen-saver");
+  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWindow.setIgnoreMouseEvents(true);
+  overlayWindow.loadFile(path.join(PROJECT_ROOT, "src", "renderer", "overlay.html"));
+
+  overlayWindow.on("closed", () => {
+    overlayWindow = null;
+  });
+
+  return overlayWindow;
+}
+
+ipcMain.handle("overlay:update", (_event, state) => {
+  const win = createOverlayWindow();
+  if (!win || win.isDestroyed()) return { ok: false };
+
+  if (state?.visible) {
+    positionOverlayWindow();
+    if (!win.isVisible()) {
+      win.showInactive();
+    }
+    win.webContents.send("overlay:state", { ...state, shortcut: activeShortcut });
+  } else {
+    win.webContents.send("overlay:state", { visible: false });
+    if (win.isVisible()) {
+      win.hide();
+    }
+  }
+  return { ok: true };
+});
+
+ipcMain.handle("dictation:paste", async (_event, text) => {
+  if (!text) return { ok: false };
+  clipboard.writeText(text);
+  await new Promise((r) => setTimeout(r, 70));
+  await new Promise((resolve, reject) => {
+    execFile(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')",
+      ],
+      { windowsHide: true },
+      (err) => (err ? reject(err) : resolve())
+    );
+  });
+  return { ok: true };
+});
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1120,
+    height: 820,
+    minWidth: 420,
+    minHeight: 620,
+    backgroundColor: "#0b1120",
+    title: "မြန်မာ Voice to Text — Multi-Model Offline ASR",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    callback(permission === "media" && Boolean(details.mediaTypes?.includes("audio")));
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.destroy();
+      overlayWindow = null;
+    }
+  });
+
+  mainWindow.loadFile(path.join(PROJECT_ROOT, "src", "renderer", "index.html"));
+}
+
+app.whenReady().then(async () => {
+  await historyDb.init();
+  const savedShortcut = historyDb.getSetting("global_shortcut", activeShortcut);
+  if (savedShortcut) {
+    activeShortcut = savedShortcut;
+  }
+  createWindow();
+  createOverlayWindow();
+  registerGlobalShortcut(activeShortcut);
+  void startModel(activeModel);
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on("before-quit", () => {
+  void stopBackend();
+});
+
+app.on("window-all-closed", () => {
+  void stopBackend();
+  if (process.platform !== "darwin") app.quit();
+});

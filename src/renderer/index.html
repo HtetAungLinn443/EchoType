@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="my">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>မြန်မာ Voice to Text — Multi-Model Offline ASR</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div>
+          <h1>မြန်မာ Voice to Text</h1>
+          <p class="subtitle">Offline Multi-Model ASR · Floating Dictation Overlay</p>
+        </div>
+      </div>
+      <div id="model-status" class="status-pill is-loading" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="model-status-text">freococo/myanmar_asr ကို ပြင်ဆင်နေပါတယ်…</span>
+      </div>
+    </header>
+
+    <section class="workspace">
+      <!-- Left Column: Audio Input & Settings -->
+      <div class="card input-card">
+        <div class="card-header">
+          <div>
+            <span class="step-tag">01 · VOICE & AUDIO</span>
+            <h2>အသံထည့်သွင်းပါ</h2>
+          </div>
+          <span class="chip">16 kHz · Offline</span>
+        </div>
+
+        <div class="settings-grid">
+          <div class="field-group">
+            <label for="model-select">ASR Model</label>
+            <select id="model-select" class="select-input">
+              <option value="myanmar_asr">freococo/myanmar_asr (မြန်မာသီးသန့် · မြန်)</option>
+              <option value="raj_0_6b">aungzaythant/Raj-0.6B (မြန်မာ + English · GGUF)</option>
+            </select>
+          </div>
+
+          <label class="switch-row" for="realtime-toggle">
+            <div class="switch-copy">
+              <strong>Realtime Live</strong>
+              <span>ပြောနေစဉ် တိုက်ရိုက် စာသားပြောင်းမည်</span>
+            </div>
+            <span class="switch">
+              <input id="realtime-toggle" type="checkbox" checked />
+              <span class="slider"></span>
+            </span>
+          </label>
+        </div>
+
+        <!-- Custom Global Shortcut Card -->
+        <div id="shortcut-card" class="shortcut-card">
+          <div class="shortcut-head">
+            <div class="shortcut-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                <path d="M6 8h.001M10 8h.001M14 8h.001M18 8h.001M8 12h.001M12 12h.001M16 12h.001M7 16h10"></path>
+              </svg>
+              <span>Global Dictation Shortcut</span>
+            </div>
+            <button id="shortcut-reset-btn" class="text-btn" type="button" title="Reset to default">Reset</button>
+          </div>
+
+          <div class="shortcut-control">
+            <button id="shortcut-recorder-btn" class="shortcut-recorder-btn" type="button"
+              aria-label="Customize global shortcut">
+              <span id="shortcut-keys" class="shortcut-keys">
+                <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd>
+              </span>
+              <span id="shortcut-action-label" class="shortcut-action-label">Customize</span>
+            </button>
+          </div>
+
+          <div class="shortcut-presets" role="group" aria-label="Shortcut presets">
+            <button class="preset-chip" type="button"
+              data-shortcut="CommandOrControl+Shift+Space">Ctrl+Shift+Space</button>
+            <button class="preset-chip" type="button" data-shortcut="CommandOrControl+Alt+Space">Ctrl+Alt+Space</button>
+            <button class="preset-chip" type="button" data-shortcut="Alt+Space">Alt+Space</button>
+            <button class="preset-chip" type="button" data-shortcut="F9">F9</button>
+          </div>
+
+          <p id="shortcut-hint" class="shortcut-hint">
+            မည်သည့် App / Browser Input Box ထဲမှာမဆို Cursor ချပြီး Shortcut နှိပ်ပါ → Floating Popup ပေါ်လာပြီး
+            အသံသွင်းမည်။ ထပ်နှိပ်ပါ → စာသား တိုက်ရိုက်ဝင်သွားပါမည်။
+          </p>
+        </div>
+
+        <!-- Record Zone -->
+        <div id="record-zone" class="record-zone">
+          <div class="record-visual">
+            <button id="record-btn" class="record-btn" type="button" aria-label="အသံသွင်းရန်">
+              <svg class="mic-svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" x2="12" y1="19" y2="22"></line>
+              </svg>
+            </button>
+            <div id="live-wave" class="live-wave hidden" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+          <p id="record-title" class="record-title">အသံသွင်းရန် နှိပ်ပါ</p>
+          <p id="record-hint" class="record-hint">မြန်မာဘာသာဖြင့် ပြောပြီး ပြီးလျှင် ရပ်ပါ</p>
+          <div class="record-active-row">
+            <p id="record-timer" class="record-timer hidden">00:00</p>
+            <button id="stop-btn" class="stop-btn hidden" type="button">
+              <span class="stop-square"></span>
+              <span>ရပ်တန့်ရန်</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="divider"><span>သို့မဟုတ် အသံဖိုင်ရွေးပါ</span></div>
+
+        <label id="drop-zone" class="upload-zone" for="audio-file">
+          <div class="upload-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" x2="12" y1="3" y2="15"></line>
+            </svg>
+          </div>
+          <div class="upload-info">
+            <strong id="file-name">အသံဖိုင်ရွေးပါ (သို့) ဆွဲထည့်ပါ</strong>
+            <small id="file-meta">WAV, MP3, M4A, OGG, FLAC, WebM · 25 MB အထိ</small>
+          </div>
+          <span class="browse-btn">ဖိုင်ရွေးရန်</span>
+          <input id="audio-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm" />
+        </label>
+
+        <button id="transcribe-btn" class="primary-btn" type="button" disabled>
+          <span id="transcribe-label">စာသားပြောင်းရန်</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </button>
+
+        <div id="feedback" class="feedback hidden" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- Right Column: Transcript Output -->
+      <section class="card transcript-card" aria-labelledby="transcript-title">
+        <div class="card-header">
+          <div>
+            <span class="step-tag">02 · TRANSCRIPT</span>
+            <h2 id="transcript-title">စာသားရလဒ်</h2>
+          </div>
+          <div class="actions">
+            <button id="save-edit-btn" class="success-btn hidden" type="button">Save Edit</button>
+            <button id="clear-btn" class="ghost-btn" type="button" disabled>Clear</button>
+            <button id="copy-btn" class="ghost-btn" type="button" disabled>Copy</button>
+            <button id="download-btn" class="accent-btn" type="button" disabled>↓ .txt</button>
+          </div>
+        </div>
+
+        <textarea id="transcript-box" lang="my" spellcheck="false"
+          placeholder="ပြောင်းထားတဲ့ မြန်မာ + English စာသား ဒီနေရာမှာ ပေါ်လာပါမယ်။ လိုသလို ပြင်ဆင်နိုင်ပါတယ်။"></textarea>
+
+        <div class="transcript-footer">
+          <span id="transcript-state" class="state-badge">READY</span>
+          <span id="char-count">0 characters</span>
+        </div>
+      </section>
+    </section>
+
+    <!-- Bottom Section: SQLite History -->
+    <section class="card history-card" aria-labelledby="history-title">
+      <div class="card-header">
+        <div>
+          <span class="step-tag">03 · SQLITE HISTORY</span>
+          <h2 id="history-title">မှတ်တမ်းများ</h2>
+        </div>
+        <div class="history-toolbar">
+          <div class="search-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="history-search" class="history-search" type="search" placeholder="မှတ်တမ်းရှာရန်…"
+              aria-label="Search history" />
+          </div>
+          <button id="clear-history-btn" class="ghost-btn" type="button" disabled>Clear All</button>
+        </div>
+      </div>
+      <div id="history-list" class="history-list">
+        <p class="history-empty">မှတ်တမ်းမရှိသေးပါ။ စာသားပြောင်းပြီးပါက SQLite ထဲမှာ အလိုအလျောက် သိမ်းပေးပါမယ်။</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+
+</html>
