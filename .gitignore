@@ -3,4 +3,5 @@ models/
 runtime/
 data/
 dist/
+dist-renderer/
 .DS_Store

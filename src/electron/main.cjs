@@ -558,7 +558,7 @@ function createOverlayWindow() {
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlayWindow.setIgnoreMouseEvents(true);
-  overlayWindow.loadFile(path.join(PROJECT_ROOT, "src", "renderer", "overlay.html"));
+  overlayWindow.loadFile(path.join(PROJECT_ROOT, "dist-renderer", "overlay.html"));
 
   overlayWindow.on("closed", () => {
     overlayWindow = null;
@@ -622,7 +622,7 @@ function createWindow() {
     minWidth: 420,
     minHeight: 620,
     backgroundColor: "#0b1120",
-    title: "EchoType — Offline Multi-Model Voice to Text",
+    title: "EchoType - Offline Multi-Model Voice to Text",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -651,7 +651,11 @@ function createWindow() {
     return { action: "deny" };
   });
 
-  mainWindow.loadFile(path.join(PROJECT_ROOT, "src", "renderer", "index.html"));
+  if (process.env.VITE_DEV_SERVER_URL) {
+    void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  } else {
+    void mainWindow.loadFile(path.join(PROJECT_ROOT, "dist-renderer", "index.html"));
+  }
 }
 
 app.whenReady().then(async () => {

@@ -7,12 +7,14 @@
   "homepage": "https://htetaunglinn.com",
   "main": "src/electron/main.cjs",
   "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux",
-    "dist:all": "electron-builder -mwl"
+    "dev:renderer": "vite",
+    "build:renderer": "vite build",
+    "start": "npm run build:renderer && electron .",
+    "dist": "npm run build:renderer && electron-builder",
+    "dist:win": "npm run build:renderer && electron-builder --win",
+    "dist:mac": "npm run build:renderer && electron-builder --mac",
+    "dist:linux": "npm run build:renderer && electron-builder --linux",
+    "dist:all": "npm run build:renderer && electron-builder -mwl"
   },
   "build": {
     "appId": "com.philotech.echotype",
@@ -23,7 +25,7 @@
     },
     "files": [
       "src/electron/**/*",
-      "src/renderer/**/*",
+      "dist-renderer/**/*",
       "package.json"
     ],
     "extraResources": [
@@ -73,10 +75,22 @@
     }
   },
   "dependencies": {
-    "sql.js": "^1.14.1"
+    "@tanstack/react-query": "^5.108.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-icons": "^5.7.0",
+    "sql.js": "^1.14.1",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "electron": "^35.0.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   }
 }

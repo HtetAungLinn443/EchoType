@@ -1,24 +1,24 @@
-# EchoType — Offline Multi-Model Voice to Text
+# EchoType - Offline Multi-Model Voice to Text
 
 **EchoType** is an open-source, **100% offline** Myanmar (Burmese) + Multilingual Voice-to-Text desktop application built with **Electron**, **FastAPI**, **PyTorch**, and **SQLite**.
 
-Dictate directly into any app or browser input box using a customizable global shortcut and a non-intrusive floating voice overlay—no cloud APIs, no internet required after model download.
+Dictate directly into any app or browser input box using a customizable global shortcut and a non-intrusive floating voice overlay-no cloud APIs, no internet required after model download.
 
 ---
 
 ## Features
 
 - **100% Offline Multi-Model ASR**
-  - [`freococo/myanmar_asr`](https://huggingface.co/freococo/myanmar_asr) — Fast, lightweight Myanmar-only Conformer model (~95 MB).
-  - [`aungzaythant/Raj-0.6B`](https://huggingface.co/aungzaythant/Raj-0.6B) — Bilingual Myanmar + English GGUF model via `llama.cpp`.
-  - **Faster-Whisper (`small`, `medium`, `large-v3-turbo`)** — Fast CTranslate2 multilingual models for English, Myanmar, and 90+ languages.
-- **Floating Dictation Overlay** — Displays a sleek, always-on-top, non-focusable voice popup with live audio waveform, timer, and partial transcript above any active app or browser without stealing cursor focus.
-- **Customizable Global Shortcut** — Record any custom key combination (e.g. `Ctrl+Shift+Space`, `Alt+Space`, `F9`) or pick from presets. Saved automatically in SQLite.
-- **Auto-Paste into Active Input Box** — Press your shortcut to start speaking, press again to stop and automatically paste the transcribed text at your cursor.
-- **Realtime Live Transcription** — Preview Myanmar text live while speaking.
-- **Smart Myanmar Spacing** — Automatically removes excessive inter-syllable spaces while keeping natural spacing around English words and punctuation.
-- **Audio File Support** — Drag & drop or browse WAV, MP3, M4A, OGG, FLAC, or WebM files (up to 25 MB).
-- **Local SQLite History** — Automatically saves transcripts with search, edit, copy, export (`.txt`), and delete support.
+  - [`freococo/myanmar_asr`](https://huggingface.co/freococo/myanmar_asr) - Fast, lightweight Myanmar-only Conformer model (~95 MB).
+  - [`aungzaythant/Raj-0.6B`](https://huggingface.co/aungzaythant/Raj-0.6B) - Bilingual Myanmar + English GGUF model via `llama.cpp`.
+  - **Faster-Whisper (`small`, `medium`, `large-v3-turbo`)** - Fast CTranslate2 multilingual models for English, Myanmar, and 90+ languages.
+- **Floating Dictation Overlay** - Displays a sleek, always-on-top, non-focusable voice popup with live audio waveform, timer, and partial transcript above any active app or browser without stealing cursor focus.
+- **Customizable Global Shortcut** - Record any custom key combination (e.g. `Ctrl+Shift+Space`, `Alt+Space`, `F9`) or pick from presets. Saved automatically in SQLite.
+- **Auto-Paste into Active Input Box** - Press your shortcut to start speaking, press again to stop and automatically paste the transcribed text at your cursor.
+- **Realtime Live Transcription** - Preview Myanmar text live while speaking.
+- **Smart Myanmar Spacing** - Automatically removes excessive inter-syllable spaces while keeping natural spacing around English words and punctuation.
+- **Audio File Support** - Drag & drop or browse WAV, MP3, M4A, OGG, FLAC, or WebM files (up to 25 MB).
+- **Local SQLite History** - Automatically saves transcripts with search, edit, copy, export (`.txt`), and delete support.
 
 ---
 
@@ -132,6 +132,6 @@ Contributions, bug reports, and feature requests are welcome!
 ## Credits & License
 
 - **Developed by:** Philo Tech
-- **Developer:** Htet Aung Linn — [htetaunglinn.com](https://htetaunglinn.com)
+- **Developer:** Htet Aung Linn - [htetaunglinn.com](https://htetaunglinn.com)
 - **ASR Models:** [`freococo/myanmar_asr`](https://huggingface.co/freococo/myanmar_asr), [`aungzaythant/Raj-0.6B`](https://huggingface.co/aungzaythant/Raj-0.6B)
 - **License:** MIT License
