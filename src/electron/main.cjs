@@ -7,8 +7,13 @@ const { app, BrowserWindow, ipcMain, globalShortcut, clipboard, screen } = requi
 const { HistoryDatabase } = require("./db.cjs");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
-const RUNTIME_DIR = path.join(PROJECT_ROOT, "runtime", "llama-cpp");
-const RAJ_MODEL_DIR = path.join(PROJECT_ROOT, "models", "raj-0.6b");
+const BACKEND_CWD = app.isPackaged ? process.resourcesPath : PROJECT_ROOT;
+const RUNTIME_DIR = app.isPackaged
+  ? path.join(app.getPath("userData"), "runtime", "llama-cpp")
+  : path.join(PROJECT_ROOT, "runtime", "llama-cpp");
+const RAJ_MODEL_DIR = app.isPackaged
+  ? path.join(app.getPath("userData"), "models", "raj-0.6b")
+  : path.join(PROJECT_ROOT, "models", "raj-0.6b");
 const DB_PATH = app.isPackaged
   ? path.join(app.getPath("userData"), "history.sqlite")
   : path.join(PROJECT_ROOT, "data", "history.sqlite");
@@ -265,7 +270,13 @@ async function startModel(modelId) {
       pythonExe,
       ["-m", "uvicorn", "src.backend.server:app", "--host", SERVER_HOST, "--port", String(SERVER_PORT)],
       {
-        cwd: PROJECT_ROOT,
+        cwd: BACKEND_CWD,
+        env: {
+          ...process.env,
+          ...(app.isPackaged
+            ? { MYANMAR_ASR_MODEL_DIR: path.join(app.getPath("userData"), "models", "myanmar_asr") }
+            : {}),
+        },
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       }
@@ -566,16 +577,26 @@ ipcMain.handle("dictation:paste", async (_event, text) => {
   clipboard.writeText(text);
   await new Promise((r) => setTimeout(r, 70));
   await new Promise((resolve, reject) => {
-    execFile(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-Command",
-        "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')",
-      ],
-      { windowsHide: true },
-      (err) => (err ? reject(err) : resolve())
-    );
+    if (process.platform === "win32") {
+      execFile(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')",
+        ],
+        { windowsHide: true },
+        (err) => (err ? reject(err) : resolve())
+      );
+    } else if (process.platform === "darwin") {
+      execFile(
+        "osascript",
+        ["-e", 'tell application "System Events" to keystroke "v" using command down'],
+        (err) => (err ? reject(err) : resolve())
+      );
+    } else {
+      execFile("xdotool", ["key", "ctrl+v"], (err) => (err ? reject(err) : resolve()));
+    }
   });
   return { ok: true };
 });
