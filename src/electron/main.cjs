@@ -3,7 +3,7 @@ const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
 const { Readable } = require("node:stream");
 const { spawn, execFile } = require("node:child_process");
-const { app, BrowserWindow, ipcMain, globalShortcut, clipboard, screen, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, globalShortcut, clipboard, screen, shell, Tray, Menu, nativeImage } = require("electron");
 const { HistoryDatabase } = require("./db.cjs");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
@@ -27,6 +27,9 @@ const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 
 let mainWindow = null;
 let overlayWindow = null;
+let splashWindow = null;
+let tray = null;
+let isQuitting = false;
 let backendProcess = null;
 let activeModel = "raj_0_6b";
 let activeShortcut = "CommandOrControl+Shift+Space";
@@ -44,6 +47,9 @@ function broadcastStatus(nextState) {
   currentState = { ...currentState, model: activeModel, ...nextState };
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("asr:status", currentState);
+  }
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.webContents.send("asr:status", currentState);
   }
 }
 
@@ -615,12 +621,150 @@ ipcMain.handle("dictation:paste", async (_event, text) => {
   return { ok: true };
 });
 
-function createWindow() {
+function resolveAppIconPath() {
+  const candidates = [
+    path.join(PROJECT_ROOT, "build", "icon.png"),
+    path.join(process.resourcesPath || "", "icon.png"),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function createTrayIcon() {
+  const iconCandidates = [
+    path.join(PROJECT_ROOT, "build", "tray-icon.png"),
+    path.join(process.resourcesPath || "", "tray-icon.png"),
+    path.join(PROJECT_ROOT, "build", "icon.png"),
+    path.join(process.resourcesPath || "", "icon.png"),
+  ];
+  for (const candidate of iconCandidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) return img.resize({ width: 16, height: 16 });
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <rect width="32" height="32" rx="8" fill="#0284c7"/>
+    <rect x="7" y="13" width="3" height="6" rx="1.5" fill="#ffffff"/>
+    <rect x="12" y="8" width="3" height="16" rx="1.5" fill="#ffffff"/>
+    <rect x="17" y="11" width="3" height="10" rx="1.5" fill="#ffffff"/>
+    <rect x="22" y="7" width="3" height="18" rx="1.5" fill="#ffffff"/>
+  </svg>`;
+  return nativeImage
+    .createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`)
+    .resize({ width: 16, height: 16 });
+}
+
+function applyAutoStart(enabled) {
+  void historyDb.setSetting("auto_start", enabled ? "1" : "0");
+  if (app.isPackaged) {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      args: ["--hidden"],
+    });
+  }
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const autoStartEnabled = historyDb.getSetting("auto_start", "1") === "1";
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: "Open EchoType",
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        } else {
+          createWindow(true);
+        }
+      },
+    },
+    {
+      label: "Start / Stop Voice Dictation",
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("dictation:toggle");
+        }
+      },
+    },
+    { type: "separator" },
+    {
+      label: "Auto-Start on Login",
+      type: "checkbox",
+      checked: autoStartEnabled,
+      click: (menuItem) => {
+        applyAutoStart(menuItem.checked);
+        updateTrayMenu();
+      },
+    },
+    { type: "separator" },
+    {
+      label: "Quit EchoType",
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(contextMenu);
+}
+
+function createTray() {
+  if (tray) return;
+  tray = new Tray(createTrayIcon());
+  tray.setToolTip("EchoType — Offline Voice to Text");
+  tray.on("click", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow(true);
+      return;
+    }
+    if (mainWindow.isVisible()) {
+      mainWindow.hide();
+    } else {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+  updateTrayMenu();
+}
+
+function createSplashWindow() {
+  if (splashWindow && !splashWindow.isDestroyed()) return splashWindow;
+  splashWindow = new BrowserWindow({
+    width: 390,
+    height: 280,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    center: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  splashWindow.loadFile(path.join(PROJECT_ROOT, "dist-renderer", "splash.html"));
+  splashWindow.on("closed", () => {
+    splashWindow = null;
+  });
+  return splashWindow;
+}
+
+function createWindow(showImmediately = true) {
   mainWindow = new BrowserWindow({
     width: 1120,
     height: 820,
     minWidth: 420,
     minHeight: 620,
+    show: false,
+    icon: resolveAppIconPath(),
     backgroundColor: "#0b1120",
     title: "EchoType - Offline Multi-Model Voice to Text",
     webPreferences: {
@@ -632,8 +776,30 @@ function createWindow() {
     },
   });
 
+  if (showImmediately) {
+    mainWindow.once("ready-to-show", () => {
+      setTimeout(() => {
+        if (splashWindow && !splashWindow.isDestroyed()) {
+          splashWindow.close();
+          splashWindow = null;
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      }, 900);
+    });
+  }
+
   mainWindow.webContents.session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     callback(permission === "media" && Boolean(details.mediaTypes?.includes("audio")));
+  });
+
+  mainWindow.on("close", (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
   });
 
   mainWindow.on("closed", () => {
@@ -664,13 +830,26 @@ app.whenReady().then(async () => {
   if (savedShortcut) {
     activeShortcut = savedShortcut;
   }
-  createWindow();
+
+  const autoStartEnabled = historyDb.getSetting("auto_start", "1") === "1";
+  applyAutoStart(autoStartEnabled);
+
+  const startHidden = process.argv.includes("--hidden");
+  if (!startHidden) {
+    createSplashWindow();
+  }
+  createWindow(!startHidden);
   createOverlayWindow();
+  createTray();
   registerGlobalShortcut(activeShortcut);
   void startModel(activeModel);
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow(true);
+    } else if (mainWindow) {
+      mainWindow.show();
+    }
   });
 });
 
@@ -679,10 +858,13 @@ app.on("will-quit", () => {
 });
 
 app.on("before-quit", () => {
+  isQuitting = true;
   void stopBackend();
 });
 
 app.on("window-all-closed", () => {
-  void stopBackend();
-  if (process.platform !== "darwin") app.quit();
+  if (isQuitting) {
+    void stopBackend();
+    if (process.platform !== "darwin") app.quit();
+  }
 });

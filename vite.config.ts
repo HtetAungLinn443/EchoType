@@ -14,6 +14,7 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, "src/renderer/index.html"),
         overlay: path.resolve(__dirname, "src/renderer/overlay.html"),
+        splash: path.resolve(__dirname, "src/renderer/splash.html"),
       },
     },
   },
