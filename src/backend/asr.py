@@ -77,8 +77,17 @@ def _decode_audio_bytes(audio_bytes: bytes, filename: str = "audio.wav") -> np.n
             return wav_tensor.squeeze(0).numpy()
 
 
+def _join_myanmar_spacing(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    return re.sub(
+        r"([\u1000-\u1049\u104C-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF])\s+(?=[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF])",
+        r"\1",
+        cleaned,
+    )
+
+
 class MyanmarASRService:
-    """Local inference wrapper around freococo/myanmar_asr."""
+    """Local inference wrapper around freococo/myanmar_asr (CTC, no timestamps)."""
 
     def __init__(self, model_dir: Path, device: str | None = None) -> None:
         self.model_dir = ensure_model_files(model_dir)
@@ -111,11 +120,14 @@ class MyanmarASRService:
         ).to(self.device)
 
     @torch.inference_mode()
-    def transcribe_bytes(self, audio_bytes: bytes, filename: str = "audio.wav") -> tuple[str, float]:
+    def transcribe_bytes(
+        self, audio_bytes: bytes, filename: str = "audio.wav", language: str | None = None
+    ) -> tuple[str, float, list[dict]]:
+        # language is accepted for interface parity; this model is Myanmar-only.
         wav = _decode_audio_bytes(audio_bytes, filename=filename)
         duration_sec = round(len(wav) / TARGET_SAMPLE_RATE, 2)
         if len(wav) < MIN_AUDIO_SAMPLES:
-            return "", duration_sec
+            return "", duration_sec, []
 
         wav_t = torch.from_numpy(wav).unsqueeze(0).to(self.device)
         mel = self.mel(wav_t)
@@ -136,14 +148,8 @@ class MyanmarASRService:
             prev = token_id
 
         tokens = [self.id2token[i] for i in out_ids if i in self.id2token and self.id2token[i]]
-        raw_text = " ".join(tokens)
-        cleaned = re.sub(r"\s+", " ", raw_text).strip()
-        cleaned = re.sub(
-            r"([\u1000-\u1049\u104C-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF])\s+(?=[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF])",
-            r"\1",
-            cleaned,
-        )
-        return cleaned, duration_sec
+        text = _join_myanmar_spacing(" ".join(tokens))
+        return text, duration_sec, []
 
 
 WHISPER_MODEL_MAP = {
@@ -154,7 +160,7 @@ WHISPER_MODEL_MAP = {
 
 
 class FasterWhisperASRService:
-    """Local inference wrapper around faster-whisper (CTranslate2)."""
+    """Local inference wrapper around faster-whisper (CTranslate2), with segment timestamps."""
 
     def __init__(self, model_id: str, cache_dir: Path, device: str | None = None) -> None:
         from faster_whisper import WhisperModel
@@ -172,17 +178,24 @@ class FasterWhisperASRService:
             download_root=str(cache_dir),
         )
 
-    def transcribe_bytes(self, audio_bytes: bytes, filename: str = "audio.wav") -> tuple[str, float]:
+    def transcribe_bytes(
+        self, audio_bytes: bytes, filename: str = "audio.wav", language: str | None = None
+    ) -> tuple[str, float, list[dict]]:
         wav = _decode_audio_bytes(audio_bytes, filename=filename)
         duration_sec = round(len(wav) / TARGET_SAMPLE_RATE, 2)
         if len(wav) < MIN_AUDIO_SAMPLES:
-            return "", duration_sec
+            return "", duration_sec, []
 
         segments, _info = self.model.transcribe(
             wav,
             beam_size=5,
             vad_filter=True,
+            language=language or None,
         )
-        text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
-        return text, duration_sec
-
+        items: list[dict] = []
+        for seg in segments:
+            seg_text = seg.text.strip()
+            if seg_text:
+                items.append({"start": round(float(seg.start), 2), "end": round(float(seg.end), 2), "text": seg_text})
+        text = " ".join(item["text"] for item in items).strip()
+        return text, duration_sec, items

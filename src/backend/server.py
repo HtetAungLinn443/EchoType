@@ -54,7 +54,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Myanmar ASR Local Backend", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Myanmar ASR Local Backend", version="1.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -75,7 +75,7 @@ async def health() -> dict[str, object]:
 
 
 @app.post("/api/transcribe")
-async def transcribe(file: UploadFile = File(...)) -> dict[str, object]:
+async def transcribe(file: UploadFile = File(...), language: str | None = None) -> dict[str, object]:
     if state.status == "loading" or state.service is None:
         if state.status == "error":
             raise HTTPException(status_code=503, detail=f"Model load failed: {state.error}")
@@ -89,14 +89,20 @@ async def transcribe(file: UploadFile = File(...)) -> dict[str, object]:
     if len(audio_bytes) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio must be 25 MB or smaller.")
 
+    lang = language if language and language != "auto" else None
     try:
-        text, duration_sec = await run_in_threadpool(
+        text, duration_sec, segments = await run_in_threadpool(
             state.service.transcribe_bytes,
             audio_bytes,
             file.filename or "audio.wav",
+            lang,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc
 
-    return {"text": text, "duration_sec": duration_sec, "device": state.device}
-
+    return {
+        "text": text,
+        "duration_sec": duration_sec,
+        "device": state.device,
+        "segments": segments,
+    }

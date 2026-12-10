@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FiArrowRight, FiMic, FiRefreshCw, FiSquare, FiUploadCloud } from "react-icons/fi";
+import { translate, useT } from "../i18n";
+import { enqueueFiles, getActiveLanguage, runTranscription } from "../services/transcription";
 import { useAppStore } from "../store/useAppStore";
+import type { VoiceCommand } from "../types/electron";
 import {
   MAX_AUDIO_BYTES,
   TARGET_SAMPLE_RATE,
-  convertTo16kWavBuffer,
   encodeWav16kMono,
   formatDuration,
   mergePcmChunks,
   playTone,
 } from "../utils/audio";
+import { removeLastSentence } from "../utils/text";
 import { ShortcutCard } from "./ShortcutCard";
 
 const WAVE_WEIGHTS = [0.35, 0.58, 0.82, 0.96, 1, 0.92, 1, 0.94, 0.78, 0.54, 0.35];
+const MIC_LABEL = "Microphone recording";
 
 export function RecordPanel() {
+  const t = useT();
+  const tr = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]) =>
+    translate(useAppStore.getState().uiLanguage, key, vars);
+
   const queryClient = useQueryClient();
   const [dragOver, setDragOver] = useState(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
@@ -30,6 +38,8 @@ export function RecordPanel() {
   const audioLevel = useAppStore((s) => s.audioLevel);
   const selectedAudio = useAppStore((s) => s.selectedAudio);
   const feedback = useAppStore((s) => s.feedback);
+  const profiles = useAppStore((s) => s.profiles);
+  const activeProfileId = useAppStore((s) => s.activeProfileId);
 
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
   const setSelectedMicId = useAppStore((s) => s.setSelectedMicId);
@@ -43,6 +53,10 @@ export function RecordPanel() {
   const setTranscriptState = useAppStore((s) => s.setTranscriptState);
   const setActiveHistoryId = useAppStore((s) => s.setActiveHistoryId);
   const setFeedback = useAppStore((s) => s.setFeedback);
+  const setActiveProfileId = useAppStore((s) => s.setActiveProfileId);
+  const setLastSegments = useAppStore((s) => s.setLastSegments);
+  const setLastDurationSec = useAppStore((s) => s.setLastDurationSec);
+  const showToast = useAppStore((s) => s.showToast);
 
   const pendingGlobalPasteRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -63,7 +77,7 @@ export function RecordPanel() {
 
   const pushOverlay = (state: Parameters<typeof window.rajApp.updateOverlay>[0]) => {
     if (overlayHideRef.current) window.clearTimeout(overlayHideRef.current);
-    void window.rajApp.updateOverlay(state);
+    void window.rajApp.updateOverlay({ ...state, lang: useAppStore.getState().uiLanguage });
   };
 
   const hideOverlaySoon = (delayMs = 1500) => {
@@ -116,11 +130,31 @@ export function RecordPanel() {
   const selectFile = (file: File, label: string) => {
     if (file.size > MAX_AUDIO_BYTES) {
       setSelectedAudio(null);
-      setFeedback("အသံဖိုင်အရွယ်အစား 25 MB ထက်မကျော်ရပါ။", true);
+      setFeedback(tr("fileTooBig"), true);
       return;
     }
     setSelectedAudio({ file, label });
     setFeedback("");
+  };
+
+  /** One file uses the single-file flow; several files go to the batch queue. */
+  const acceptFiles = (files: File[], label: string) => {
+    if (files.length === 0) return;
+    if (files.length === 1) {
+      selectFile(files[0], label);
+      return;
+    }
+    const valid = files.filter((file) => file.size <= MAX_AUDIO_BYTES);
+    const skipped = files.length - valid.length;
+    setSelectedAudio(null);
+    if (valid.length > 0) enqueueFiles(valid);
+    const message = [
+      valid.length > 0 ? tr("queueAdded", { n: valid.length }) : "",
+      skipped > 0 ? tr("queueSkipped", { n: skipped }) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    setFeedback(message, valid.length === 0);
   };
 
   const runLiveTranscribePass = async () => {
@@ -141,6 +175,7 @@ export function RecordPanel() {
         sourceType: "mic",
         durationSec: Number((samples.length / TARGET_SAMPLE_RATE).toFixed(2)),
         saveHistory: false,
+        language: getActiveLanguage(),
       });
       if (useAppStore.getState().recording && data.text) {
         latestLiveTextRef.current = data.text;
@@ -154,6 +189,30 @@ export function RecordPanel() {
     }
   };
 
+  /** Applies a spoken command. Paste mode acts on the focused app; panel mode acts on the transcript. */
+  const applyVoiceCommand = async (command: VoiceCommand, pasteMode: boolean) => {
+    if (command === "newline") {
+      if (pasteMode) {
+        await window.rajApp.pasteText("\n");
+      } else {
+        setTranscript(`${useAppStore.getState().transcript}\n`);
+      }
+    } else if (command === "delete_last_sentence") {
+      if (!pasteMode) {
+        setTranscript(removeLastSentence(useAppStore.getState().transcript));
+      }
+    } else if (command === "copy") {
+      if (!pasteMode) {
+        try {
+          await navigator.clipboard.writeText(useAppStore.getState().transcript);
+          showToast(tr("copied"));
+        } catch {
+          showToast(tr("copyFailed"), true);
+        }
+      }
+    }
+  };
+
   const handleTranscribe = async (overrideAudio?: { file: File; label: string }) => {
     const audio = overrideAudio || useAppStore.getState().selectedAudio;
     const state = useAppStore.getState();
@@ -161,65 +220,87 @@ export function RecordPanel() {
 
     setBusy(true);
     setTranscriptState("TRANSCRIBING…");
-    setFeedback("အသံကို စာသားပြောင်းနေပါတယ်…");
+    setFeedback(tr("transcribing"));
 
-    const fromMic = audio.label === "Microphone recording";
-    if (fromMic || pendingGlobalPasteRef.current) {
+    const fromMic = audio.label === MIC_LABEL;
+    const pasteMode = pendingGlobalPasteRef.current;
+    if (fromMic || pasteMode) {
       pushOverlay({
         visible: true,
         phase: "transcribing",
-        text: latestLiveTextRef.current || "ခဏစောင့်ပေးပါ…",
+        text: latestLiveTextRef.current || tr("pleaseWait"),
       });
     }
 
     try {
-      const { wavBuffer, durationSec } = await convertTo16kWavBuffer(audio.file);
-      const data = await window.rajApp.transcribe({
-        wavBuffer,
-        sourceName: audio.file.name,
+      const data = await runTranscription(audio.file, {
         sourceType: fromMic ? "mic" : "file",
-        durationSec,
+        language: getActiveLanguage(),
       });
 
-      setActiveHistoryId(data.entry?.id ?? null);
-      setTranscript(data.text || "");
+      setLastSegments(data.segments);
+      setLastDurationSec(data.durationSec);
+      const durationSec = data.durationSec;
+
+      if (data.command) {
+        await applyVoiceCommand(data.command, pasteMode);
+      }
 
       if (data.text) {
-        if (pendingGlobalPasteRef.current) {
+        setActiveHistoryId(data.entry?.id ?? null);
+        setTranscript(data.text);
+
+        if (pasteMode) {
           pendingGlobalPasteRef.current = false;
-          await window.rajApp.pasteText(data.text);
-          playTone(880, 90);
-          setTranscriptState(`PASTED · ${durationSec}s · SAVED TO SQLITE`);
-          setFeedback("ပြီးပါပြီ။ Cursor ချထားသော Input Box ထဲသို့ စာသားထည့်ပြီး SQLite ထဲ သိမ်းပြီးပါပြီ။");
-          pushOverlay({ visible: true, phase: "done", text: data.text });
-          hideOverlaySoon(1400);
+          const result = await window.rajApp.pasteText(data.text);
+          if (!result.ok && result.reason === "password") {
+            playTone(330, 120);
+            setTranscriptState(`BLOCKED · ${durationSec}s · SAVED`);
+            setFeedback(tr("passwordBlocked"), true);
+            pushOverlay({ visible: true, phase: "error", text: tr("passwordBlocked") });
+            hideOverlaySoon(2600);
+          } else {
+            playTone(880, 90);
+            setTranscriptState(`PASTED · ${durationSec}s · SAVED TO SQLITE`);
+            setFeedback(tr("pastedDone"));
+            pushOverlay({ visible: true, phase: "done", text: data.text });
+            hideOverlaySoon(1400);
+          }
         } else {
           setTranscriptState(`COMPLETE · ${durationSec}s · SAVED TO SQLITE`);
-          setFeedback("ပြီးပါပြီ။ SQLite မှတ်တမ်းထဲ သိမ်းပြီးပါပြီ။");
+          setFeedback(tr("savedHistory"));
           if (fromMic) {
             pushOverlay({ visible: true, phase: "done", text: data.text });
             hideOverlaySoon(1400);
           }
         }
         void queryClient.invalidateQueries({ queryKey: ["history"] });
+      } else if (data.command) {
+        pendingGlobalPasteRef.current = false;
+        setTranscriptState(`COMMAND · ${data.command.toUpperCase()}`);
+        setFeedback(tr("commandDone"));
+        if (fromMic || pasteMode) {
+          pushOverlay({ visible: true, phase: "done", text: tr("commandDone") });
+          hideOverlaySoon(1000);
+        }
       } else {
-        if (pendingGlobalPasteRef.current) {
+        if (pasteMode) {
           pendingGlobalPasteRef.current = false;
           playTone(330, 120);
         }
         setTranscriptState("NO SPEECH DETECTED");
-        setFeedback("စကားသံမတွေ့ပါ။ အသံပိုရှင်းတဲ့ဖိုင်နဲ့ ထပ်စမ်းပါ။", true);
+        setFeedback(tr("noSpeech"), true);
         if (fromMic) {
-          pushOverlay({ visible: true, phase: "error", text: "စကားသံမတွေ့ပါ။ ထပ်မံပြောကြည့်ပါ" });
+          pushOverlay({ visible: true, phase: "error", text: tr("noSpeech") });
           hideOverlaySoon(1800);
         }
       }
     } catch (err) {
       pendingGlobalPasteRef.current = false;
       setTranscriptState("ERROR");
-      const msg = err instanceof Error ? err.message : "စာသားပြောင်းခြင်း မအောင်မြင်ပါ။";
+      const msg = err instanceof Error ? err.message : tr("transcribeFailed");
       setFeedback(msg, true);
-      if (fromMic) {
+      if (fromMic || pasteMode) {
         pushOverlay({ visible: true, phase: "error", text: msg });
         hideOverlaySoon(2000);
       }
@@ -308,6 +389,7 @@ export function RecordPanel() {
           mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
           mediaStreamRef.current = null;
           setRecording(false);
+          void window.rajApp.setRecordingState(false);
           setAudioLevel(0.12);
 
           const rawBlob = new Blob(audioChunksRef.current, {
@@ -316,14 +398,14 @@ export function RecordPanel() {
           const recordedFile = new File([rawBlob], "microphone-recording.webm", {
             type: rawBlob.type,
           });
-          const nextAudio = { file: recordedFile, label: "Microphone recording" };
+          const nextAudio = { file: recordedFile, label: MIC_LABEL };
           selectFile(recordedFile, nextAudio.label);
 
           if (useAppStore.getState().modelStatus.ready) {
             void handleTranscribe(nextAudio);
           } else {
             pushOverlay({ visible: false });
-            setFeedback("အသံသွင်းပြီးပါပြီ။ Model အဆင်သင့်ဖြစ်တာနဲ့ စာသားပြောင်းရန် နှိပ်ပါ။");
+            setFeedback(tr("recordedNotReady"));
           }
         },
         { once: true }
@@ -331,6 +413,7 @@ export function RecordPanel() {
 
       recorder.start();
       setRecording(true);
+      void window.rajApp.setRecordingState(true);
       recordingStartRef.current = Date.now();
       setRecordTimer("00:00");
       setFeedback("");
@@ -355,7 +438,7 @@ export function RecordPanel() {
       }, 65);
     } catch {
       pushOverlay({ visible: false });
-      setFeedback("မိုက်ခရိုဖုန်း အသုံးပြုခွင့်မရပါ။ Permission စစ်ဆေးပါ။", true);
+      setFeedback(tr("micDenied"), true);
     }
   };
 
@@ -365,8 +448,21 @@ export function RecordPanel() {
     }
   };
 
+  const onProfileChange = async (profileId: string) => {
+    setActiveProfileId(profileId || null);
+    const profile = useAppStore.getState().profiles.find((p) => p.id === profileId);
+    if (profile && profile.model && profile.model !== useAppStore.getState().selectedModel) {
+      setSelectedModel(profile.model);
+      setFeedback("");
+      await window.rajApp.switchModel(profile.model);
+    }
+  };
+
   useEffect(() => {
-    const unsub = window.rajApp.onDictationToggle(() => {
+    const unsub = window.rajApp.onDictationToggle((payload) => {
+      if (payload?.profileId) {
+        useAppStore.getState().setActiveProfileId(payload.profileId);
+      }
       const state = useAppStore.getState();
       if (!state.modelStatus.ready || state.busy) {
         playTone(300, 120);
@@ -388,20 +484,41 @@ export function RecordPanel() {
     <div className="flex flex-col gap-4 rounded-3xl border border-slate-800/80 bg-slate-900/80 p-5 shadow-xl backdrop-blur-md">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <span className="text-[11px] font-bold tracking-widest text-sky-400">
-            01 · VOICE &amp; AUDIO
-          </span>
-          <h2 className="mt-1 text-lg font-bold text-slate-50">အသံထည့်သွင်းပါ</h2>
+          <span className="text-[11px] font-bold tracking-widest text-sky-400">{t("voiceSection")}</span>
+          <h2 className="mt-1 text-lg font-bold text-slate-50">{t("voiceTitle")}</h2>
         </div>
         <span className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-medium text-slate-300">
-          16 kHz · Offline
+          {t("offlineBadge")}
         </span>
       </div>
+
+      {/* Profile Select */}
+      {profiles.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="profile-select" className="text-xs font-semibold text-slate-400">
+            {t("profile")}
+          </label>
+          <select
+            id="profile-select"
+            value={activeProfileId ?? ""}
+            disabled={recording}
+            onChange={(e) => void onProfileChange(e.target.value)}
+            className="w-full cursor-pointer rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <option value="">{t("profileGlobal")}</option>
+            {profiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name} · {profile.shortcut.replace(/CommandOrControl/g, "Ctrl")}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Model Select */}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="model-select" className="text-xs font-semibold text-slate-400">
-          ASR Model
+          {t("asrModel")}
         </label>
         <select
           id="model-select"
@@ -428,16 +545,16 @@ export function RecordPanel() {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label htmlFor="mic-select" className="text-xs font-semibold text-slate-400">
-            Microphone
+            {t("microphone")}
           </label>
           <button
             type="button"
             onClick={() => void loadMicDevices()}
-            title="Refresh microphones"
+            title={t("refresh")}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
           >
             <FiRefreshCw className="h-3 w-3" />
-            Refresh
+            {t("refresh")}
           </button>
         </div>
         <select
@@ -447,7 +564,7 @@ export function RecordPanel() {
           onChange={(e) => setSelectedMicId(e.target.value)}
           className="w-full cursor-pointer rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <option value="default">System Default Microphone</option>
+          <option value="default">{t("systemMic")}</option>
           {micDevices
             .filter((d) => d.deviceId && d.deviceId !== "default")
             .map((device, index) => (
@@ -461,20 +578,22 @@ export function RecordPanel() {
       {/* Realtime Live Toggle */}
       <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 select-none">
         <div className="flex flex-col">
-          <strong className="text-sm font-semibold text-slate-100">Realtime Live</strong>
-          <span className="text-xs text-slate-400">ပြောနေစဉ် တိုက်ရိုက် စာသားပြောင်းမည်</span>
+          <strong className="text-sm font-semibold text-slate-100">{t("realtimeTitle")}</strong>
+          <span className="text-xs text-slate-400">{t("realtimeDesc")}</span>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={realtimeLive}
           onClick={() => setRealtimeLive(!realtimeLive)}
-          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${realtimeLive ? "bg-sky-400" : "bg-slate-700"
-            }`}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            realtimeLive ? "bg-sky-400" : "bg-slate-700"
+          }`}
         >
           <span
-            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${realtimeLive ? "translate-x-5" : "translate-x-0"
-              }`}
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+              realtimeLive ? "translate-x-5" : "translate-x-0"
+            }`}
           />
         </button>
       </label>
@@ -483,17 +602,18 @@ export function RecordPanel() {
 
       {/* Record Zone */}
       <div
-        className={`flex flex-col items-center gap-2 rounded-2xl border px-4 py-5 text-center transition-all ${recording
-          ? "border-rose-500/70 bg-rose-500/10 ring-2 ring-rose-500/20"
-          : "border-slate-800 bg-slate-950/50"
-          }`}
+        className={`flex flex-col items-center gap-2 rounded-2xl border px-4 py-5 text-center transition-all ${
+          recording
+            ? "border-rose-500/70 bg-rose-500/10 ring-2 ring-rose-500/20"
+            : "border-slate-800 bg-slate-950/50"
+        }`}
       >
         <div className="flex min-h-[68px] items-center justify-center">
           {!recording ? (
             <button
               type="button"
               onClick={() => void startRecording()}
-              aria-label="အသံသွင်းရန်"
+              aria-label={t("recordIdle")}
               className="grid h-16 w-16 place-items-center rounded-full border border-rose-500/45 bg-gradient-to-br from-rose-500/25 to-rose-600/10 text-rose-400 transition hover:scale-105 hover:bg-rose-500/30 hover:shadow-[0_0_24px_rgba(244,63,94,0.35)]"
             >
               <FiMic className="h-6 w-6" />
@@ -528,11 +648,9 @@ export function RecordPanel() {
         </div>
 
         <p className="text-sm font-bold text-slate-100">
-          {recording ? "အသံသွင်းနေပါတယ်" : "အသံသွင်းရန် နှိပ်ပါ"}
+          {recording ? t("recordingNow") : t("recordIdle")}
         </p>
-        <p className="text-xs text-slate-400">
-          {recording ? "ပြောပြီးလျှင် ရပ်တန့်ရန် နှိပ်ပါ" : "မြန်မာဘာသာဖြင့် ပြောပြီး ပြီးလျှင် ရပ်ပါ"}
-        </p>
+        <p className="text-xs text-slate-400">{recording ? t("recordingHint") : t("recordIdleHint")}</p>
 
         {recording && (
           <div className="mt-1 flex items-center gap-3.5">
@@ -543,7 +661,7 @@ export function RecordPanel() {
               className="inline-flex items-center gap-2 rounded-xl bg-rose-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-400"
             >
               <FiSquare className="h-3.5 w-3.5 fill-current" />
-              ရပ်တန့်ရန်
+              {t("stopRecording")}
             </button>
           </div>
         )}
@@ -552,11 +670,11 @@ export function RecordPanel() {
       {/* Divider */}
       <div className="flex items-center gap-3 text-xs text-slate-500">
         <span className="h-px flex-1 bg-slate-800" />
-        <span>သို့မဟုတ် အသံဖိုင်ရွေးပါ</span>
+        <span>{t("orPickFile")}</span>
         <span className="h-px flex-1 bg-slate-800" />
       </div>
 
-      {/* File Upload Dropzone */}
+      {/* File Upload Dropzone (single or multiple files) */}
       <label
         onDragOver={(e) => {
           e.preventDefault();
@@ -566,37 +684,38 @@ export function RecordPanel() {
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
-          const file = e.dataTransfer.files?.[0];
-          if (file) selectFile(file, "Dropped file");
+          acceptFiles(Array.from(e.dataTransfer.files ?? []), "Dropped file");
         }}
-        className={`flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed p-3.5 transition ${dragOver
-          ? "border-sky-400 bg-sky-500/10"
-          : "border-slate-700/80 bg-slate-950/40 hover:border-sky-400/60 hover:bg-sky-500/5"
-          }`}
+        className={`flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed p-3.5 transition ${
+          dragOver
+            ? "border-sky-400 bg-sky-500/10"
+            : "border-slate-700/80 bg-slate-950/40 hover:border-sky-400/60 hover:bg-sky-500/5"
+        }`}
       >
         <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-700/80 bg-slate-900 text-sky-400">
           <FiUploadCloud className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
           <strong className="block truncate text-sm font-semibold text-slate-100">
-            {selectedAudio ? selectedAudio.file.name : "အသံဖိုင်ရွေးပါ (သို့) ဆွဲထည့်ပါ"}
+            {selectedAudio ? selectedAudio.file.name : t("dropIdle")}
           </strong>
           <small className="text-xs text-slate-400">
             {selectedAudio
               ? `${selectedAudio.label} · ${(selectedAudio.file.size / (1024 * 1024)).toFixed(2)} MB`
-              : "WAV, MP3, M4A, OGG, FLAC, WebM · 25 MB အထိ"}
+              : t("dropHint")}
           </small>
         </div>
         <span className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200">
-          ဖိုင်ရွေးရန်
+          {t("chooseFile")}
         </span>
         <input
           type="file"
+          multiple
           accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm"
           className="hidden"
           onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) selectFile(file, "Audio file");
+            acceptFiles(Array.from(e.target.files ?? []), "Audio file");
+            e.target.value = "";
           }}
         />
       </label>
@@ -608,7 +727,7 @@ export function RecordPanel() {
         onClick={() => void handleTranscribe()}
         className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-sky-400 px-4 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <span>{busy ? "စာသားပြောင်းနေပါတယ်…" : "စာသားပြောင်းရန်"}</span>
+        <span>{busy ? t("transcribing") : t("transcribe")}</span>
         <FiArrowRight className="h-4 w-4" />
       </button>
 
@@ -616,10 +735,11 @@ export function RecordPanel() {
         <div
           role="status"
           aria-live="polite"
-          className={`rounded-xl border px-3.5 py-2.5 text-xs ${feedback.isError
-            ? "border-rose-500/40 bg-rose-500/15 text-rose-100"
-            : "border-sky-400/35 bg-sky-500/15 text-sky-100"
-            }`}
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+            feedback.isError
+              ? "border-rose-500/40 bg-rose-500/15 text-rose-100"
+              : "border-sky-400/35 bg-sky-500/15 text-sky-100"
+          }`}
         >
           {feedback.text}
         </div>

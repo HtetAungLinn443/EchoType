@@ -18,7 +18,39 @@ Dictate directly into any app or browser input box using a customizable global s
 - **Realtime Live Transcription** - Preview Myanmar text live while speaking.
 - **Smart Myanmar Spacing** - Automatically removes excessive inter-syllable spaces while keeping natural spacing around English words and punctuation.
 - **Audio File Support** - Drag & drop or browse WAV, MP3, M4A, OGG, FLAC, or WebM files (up to 25 MB).
-- **Local SQLite History** - Automatically saves transcripts with search, edit, copy, export (`.txt`), and delete support.
+- **Local SQLite History** - Automatically saves transcripts with search, edit, copy, and delete support, plus **folders**, **tags**, and filters.
+- **Myanmar Voice Commands** - Say a command phrase on its own to control dictation (see below). Can be turned off in Settings.
+- **Export** - Save as `.txt`, `.md`, `.docx` (Word), `.srt`, or `.vtt` (subtitles, with timestamps when using Whisper).
+- **Batch Transcription** - Select several files (or drop them in a watched folder) and they are transcribed one by one in a queue.
+- **Manual Profiles** - Bind a shortcut to its own model and language (for example, one shortcut for English with Whisper, another for Myanmar with `myanmar_asr`).
+- **Offline Translation (NLLB-200)** - Translate between Myanmar and English with `facebook/nllb-200-distilled-600M`.
+- **Model Manager** - See installed models and their sizes, delete unused models, and re-download them from Settings.
+- **Password-Field Guard** - On Windows, EchoType does not paste into a detected password field (best effort).
+- **UI Language** - Switch the interface between Myanmar and English in Settings.
+- **Auto-Update** - Packaged Windows builds check GitHub Releases for new versions.
+
+### Myanmar voice commands
+
+Commands only run when the whole utterance is the command phrase, so normal sentences that contain the same words are not affected.
+
+| Say (whole utterance) | Action |
+| --- | --- |
+| `ပြီးပြီ` or `ရပ်ပါ` | Stop-only utterance: nothing is inserted |
+| `စာကြောင်းအသစ်` or `လိုင်းအသစ်` | Insert a new line |
+| `နောက်ဆုံးစာကြောင်းဖျက်` or `နောက်ဆုံးစာကြောင်းဖျက်ပါ` | Delete the last sentence from the transcript |
+| `ကော်ပီကူး` or `ကော်ပီကူးပါ` | Copy the transcript to the clipboard |
+
+**Manual test cases**
+
+1. Turn on **Voice commands** in Settings. Record only `စာကြောင်းအသစ်`. Expected: a new line is added to the transcript (panel mode) or a newline is pasted (dictation mode).
+2. Record `ဒါက ပြီးပြီ ဆိုတဲ့ စကား`. Expected: the sentence is transcribed normally, not treated as a command.
+3. Record a sentence, then `နောက်ဆုံးစာကြောင်းဖျက်`. Expected: the last sentence is removed from the transcript panel. Text already pasted into another app is not changed.
+4. Record `ကော်ပီကူး`. Expected: the transcript is copied to the clipboard.
+5. Turn off **Voice commands** in Settings and repeat case 1. Expected: the phrase is transcribed as normal text.
+
+### Python requirement for Whisper and translation
+
+**Raj 0.6B** runs through `llama.cpp` and does not need Python. **`freococo/myanmar_asr`**, **Whisper** models, and **NLLB translation** run in Python, so they need Python 3.10+ with the packages in `requirements.txt` installed (`pip install -r requirements.txt`). If Python is missing, EchoType shows a message in the status area or the translation panel instead of failing silently.
 
 ---
 

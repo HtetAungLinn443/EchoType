@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { FiAlertCircle, FiCheck } from "react-icons/fi";
-import type { OverlayState } from "./types/electron";
+import { translate } from "./i18n";
+import type { OverlayState, UiLang } from "./types/electron";
 
 const BAR_WEIGHTS = [0.42, 0.72, 0.96, 1, 0.92, 0.68, 0.4];
 
-function formatShortcutLabel(acc?: string): string {
-  if (!acc) return "Shortcut";
+function formatShortcutLabel(acc?: string, lang: UiLang = "my"): string {
+  if (!acc) return translate(lang, "shortcutLabel");
   return acc.replace(/CommandOrControl/g, "Ctrl").replace(/\+/g, " + ");
 }
 
@@ -28,6 +29,10 @@ export function OverlayApp() {
     });
     return unsub;
   }, []);
+
+  const lang: UiLang = state.lang === "en" ? "en" : "my";
+  const tr = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]) =>
+    translate(lang, key, vars);
 
   const phase = state.phase || "recording";
   const level = Math.max(0.08, Math.min(1, Number(state.level) || 0.12));
@@ -52,21 +57,21 @@ export function OverlayApp() {
 
   const title =
     phase === "recording"
-      ? "အသံနားထောင်နေပါတယ်…"
+      ? tr("overlayRecording")
       : phase === "transcribing"
-        ? "စာသားပြောင်းနေပါတယ်…"
+        ? tr("overlayTranscribing")
         : phase === "done"
-          ? "စာသားထည့်ပြီးပါပြီ"
-          : "စကားသံမတွေ့ပါ";
+          ? tr("overlayDone")
+          : tr("overlayError");
 
   const subtitle =
     phase === "recording"
-      ? state.text || `ရပ်ရန် ${formatShortcutLabel(state.shortcut)} နှိပ်ပါ`
+      ? state.text || tr("overlayStopHint", { s: formatShortcutLabel(state.shortcut, lang) })
       : phase === "transcribing"
-        ? state.text || "ခဏစောင့်ပေးပါ"
+        ? state.text || tr("overlayWait")
         : phase === "done"
-          ? state.text || "Input Box ထဲသို့ ထည့်ပြီးပါပြီ"
-          : state.text || "ထပ်မံပြောကြည့်ပါ";
+          ? state.text || tr("overlayDoneHint")
+          : state.text || tr("overlayErrorHint");
 
   const hasText = Boolean(state.text) || phase === "done";
 
@@ -120,11 +125,7 @@ export function OverlayApp() {
               </span>
             )}
           </div>
-          <div
-            className={`truncate text-xs ${hasText ? "text-slate-200" : "text-slate-400"}`}
-          >
-            {subtitle}
-          </div>
+          <div className={`truncate text-xs ${hasText ? "text-slate-200" : "text-slate-400"}`}>{subtitle}</div>
         </div>
       </div>
     </div>
