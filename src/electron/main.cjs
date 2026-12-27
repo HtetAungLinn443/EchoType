@@ -1,8 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const net = require("node:net");
 const { pipeline } = require("node:stream/promises");
 const { Readable } = require("node:stream");
-const { spawn, execFile } = require("node:child_process");
+const { spawn, spawnSync, execFile } = require("node:child_process");
 const {
   app,
   BrowserWindow,
@@ -61,7 +62,9 @@ let translateStartPromise = null;
 let folderWatcher = null;
 let retentionTimer = null;
 let recordingActive = false;
-let activeModel = "raj_0_6b";
+// Raj's llama.cpp runtime is currently Windows-only. Start with the Python ASR
+// backend on macOS and Linux so the app launches into a supported model.
+let activeModel = process.platform === "win32" ? "raj_0_6b" : "myanmar_asr";
 let activeShortcut = DEFAULT_SHORTCUT;
 let switchGeneration = 0;
 const historyDb = new HistoryDatabase(DB_PATH);
@@ -91,6 +94,7 @@ function broadcastStatus(nextState) {
 
 function resolvePythonExecutable() {
   const candidates = [
+    process.env.ECHOTYPE_PYTHON || null,
     path.join(PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
     path.join(PROJECT_ROOT, ".venv", "bin", "python"),
     process.env.USERPROFILE
@@ -104,10 +108,52 @@ function resolvePythonExecutable() {
       : null,
   ].filter(Boolean);
 
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
+  const existing = candidates.filter((candidate) => fs.existsSync(candidate));
+  // Prefer an interpreter that actually has the backend packages; a bare Python install
+  // would otherwise crash with ModuleNotFoundError.
+  for (const candidate of existing) {
+    if (pythonHasBackendDeps(candidate)) return candidate;
   }
-  return "python";
+  if (existing.length > 0) return existing[0];
+  return process.platform === "win32" ? "python" : "python3";
+}
+
+const pythonDepsCache = new Map();
+function pythonHasBackendDeps(exe) {
+  if (!pythonDepsCache.has(exe)) {
+    const result = spawnSync(exe, ["-c", "import uvicorn, fastapi, numpy"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 10000,
+    });
+    pythonDepsCache.set(exe, result.status === 0);
+  }
+  return pythonDepsCache.get(exe);
+}
+
+function isPortOpen(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host: SERVER_HOST });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+    socket.setTimeout(500, () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+/** Waits until the previous backend has released the port, so a new server can bind to it. */
+async function waitForPortFree(port, timeoutMs = 5000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (!(await isPortOpen(port))) return true;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return false;
 }
 
 function killProcessTree(proc) {
@@ -194,6 +240,9 @@ function findFileRecursive(dir, filename) {
 }
 
 async function ensureLlamaServer(gen) {
+  if (process.platform !== "win32") {
+    throw new Error("Raj 0.6B is currently available only on Windows. Select Myanmar ASR or Whisper on macOS.");
+  }
   const existing = findFileRecursive(RUNTIME_DIR, "llama-server.exe");
   if (existing) return existing;
 
@@ -323,9 +372,12 @@ async function startModel(modelId) {
 
   await stopBackend();
   if (gen !== switchGeneration) return;
+  await waitForPortFree(SERVER_PORT);
+  if (gen !== switchGeneration) return;
 
   if (activeModel !== "raj_0_6b") {
     const pythonExe = resolvePythonExecutable();
+    let stderrTail = "";
     const proc = spawn(
       pythonExe,
       ["-m", "uvicorn", "src.backend.server:app", "--host", SERVER_HOST, "--port", String(SERVER_PORT)],
@@ -343,7 +395,11 @@ async function startModel(modelId) {
     );
     backendProcess = proc;
     proc.stdout.on("data", (chunk) => process.stdout.write(`[myanmar_asr] ${chunk}`));
-    proc.stderr.on("data", (chunk) => process.stderr.write(`[myanmar_asr] ${chunk}`));
+    proc.stderr.on("data", (chunk) => {
+      const text = chunk.toString();
+      stderrTail = (stderrTail + text).slice(-3000);
+      process.stderr.write(`[myanmar_asr] ${text}`);
+    });
     proc.on("error", (err) => {
       if (gen !== switchGeneration) return;
       broadcastStatus({ ready: false, status: "error", message: `Python မဖွင့်နိုင်ပါ: ${err.message}` });
@@ -352,10 +408,16 @@ async function startModel(modelId) {
     proc.on("exit", (code) => {
       if (gen !== switchGeneration) return;
       if (!currentState.ready && code !== 0 && code !== null) {
+        const lastLine = stderrTail
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .pop();
+        const hint = lastLine ? `: ${lastLine.slice(0, 240)}` : "";
         broadcastStatus({
           ready: false,
           status: "error",
-          message: `Python Backend ရပ်သွားပါတယ် (code ${code})။`,
+          message: `Python Backend ရပ်သွားပါတယ် (code ${code})${hint}`,
         });
       }
       backendProcess = null;
@@ -489,11 +551,16 @@ async function startTranslateServer() {
     }
   );
   translateProcess = proc;
+  let stderrTail = "";
   proc.on("error", (err) => {
     spawnError = err;
   });
   proc.stdout.on("data", (chunk) => process.stdout.write(`[nllb] ${chunk}`));
-  proc.stderr.on("data", (chunk) => process.stderr.write(`[nllb] ${chunk}`));
+  proc.stderr.on("data", (chunk) => {
+    const text = chunk.toString();
+    stderrTail = (stderrTail + text).slice(-3000);
+    process.stderr.write(`[nllb] ${text}`);
+  });
   proc.on("exit", () => {
     if (translateProcess === proc) translateProcess = null;
   });
@@ -509,7 +576,12 @@ async function startTranslateServer() {
     throw new Error(PYTHON_MISSING_MESSAGE);
   }
   if (proc.exitCode !== null) {
-    throw new Error(TRANSLATE_CRASH_MESSAGE);
+    const lastLine = stderrTail
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .pop();
+    throw new Error(lastLine ? `${TRANSLATE_CRASH_MESSAGE} (${lastLine.slice(0, 240)})` : TRANSLATE_CRASH_MESSAGE);
   }
   throw new Error("Translation server မစနိုင်ပါ။ (30 စက္ကန့်အတွင်း ပြင်ဆင်မပြီးပါ)");
 }
@@ -1206,7 +1278,7 @@ function setupAutoUpdater() {
     return { ok: true };
   });
 
-  void autoUpdater.checkForUpdates().catch(() => {});
+  void autoUpdater.checkForUpdates().catch(() => { });
 }
 
 /* ---------- App lifecycle ---------- */

@@ -1,0 +1,23 @@
+services:
+  echotype:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /workspace
+    command: ["bash", "-lc", "npm run start -- --no-sandbox"]
+    environment:
+      DISPLAY: ${DISPLAY:-host.docker.internal:0}
+      ECHOTYPE_PYTHON: /opt/echotype-venv/bin/python
+      ELECTRON_DISABLE_SANDBOX: "1"
+    volumes:
+      - .:/workspace
+      - echotype_node_modules:/workspace/node_modules
+      - echotype_models:/workspace/models
+      - echotype_data:/workspace/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  echotype_node_modules:
+  echotype_models:
+  echotype_data:

@@ -79,6 +79,10 @@
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "EchoType needs microphone access to record voice dictation.",
+        "NSAppleEventsUsageDescription": "EchoType uses System Events to paste completed dictation into the active app."
+      },
       "target": [
         "dmg",
         "zip"

@@ -50,7 +50,9 @@ Commands only run when the whole utterance is the command phrase, so normal sent
 
 ### Python requirement for Whisper and translation
 
-**Raj 0.6B** runs through `llama.cpp` and does not need Python. **`freococo/myanmar_asr`**, **Whisper** models, and **NLLB translation** run in Python, so they need Python 3.10+ with the packages in `requirements.txt` installed (`pip install -r requirements.txt`). If Python is missing, EchoType shows a message in the status area or the translation panel instead of failing silently.
+**Raj 0.6B** runs through `llama.cpp` and does not need Python; its bundled runtime currently supports Windows only. On macOS, EchoType starts with **`freococo/myanmar_asr`**. That model, **Whisper**, and **NLLB translation** run in Python and need Python 3.11+ with the packages in `requirements.txt` installed (`pip install -r requirements.txt`). If Python is missing, EchoType shows a message in the status area or translation panel.
+
+On macOS, allow microphone access when prompted. Automatic paste uses macOS Accessibility/System Events permissions; grant EchoType access under **System Settings → Privacy & Security → Accessibility**. Without that permission, you can still copy the transcript and paste it manually. The password-field guard is Windows-only.
 
 ---
 
@@ -142,10 +144,38 @@ Installers are packaged with `electron-builder` and output to the `dist/` direct
   ```bash
   npm run dist:mac
   ```
+  The first launch uses the Myanmar ASR model. For development, install Python dependencies in the project virtual environment before `npm start`:
+  ```bash
+  python3 -m venv .venv
+  source .venv/bin/activate
+  pip install -r requirements.txt
+  ```
+  For a packaged app, install those dependencies in a Python virtual environment and set `ECHOTYPE_PYTHON` to its `bin/python` path when launching EchoType. For example:
+  ```bash
+  ECHOTYPE_PYTHON="$HOME/echotype-venv/bin/python" /Applications/EchoType.app/Contents/MacOS/EchoType
+  ```
 - **Linux (`.AppImage` & `.deb`):** _(run on Linux)_
   ```bash
   npm run dist:linux
   ```
+
+---
+
+## Development with Docker
+
+The development container includes Node.js, Python, the Python requirements, and the Linux libraries needed by Electron. On macOS with XQuartz, start it with:
+
+```bash
+docker compose up --build
+```
+
+The project folder is mounted into the container, while `node_modules`, downloaded models, and app data use Docker volumes. On macOS, install and run XQuartz, enable network client connections in XQuartz settings, then restart XQuartz before running Docker Compose. EchoType's window is displayed through XQuartz. On Linux, use the X11 socket override and allow the container to connect to your X11 session (for example, `xhost +local:docker`):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.linux.yml up --build
+```
+
+Docker Desktop on macOS does not pass the Mac microphone into a Linux container by default, so this setup is for UI and development work there; microphone dictation may not work. For normal dictation on a Mac, run EchoType natively with `npm run start` and a local Python virtual environment.
 
 ---
 
